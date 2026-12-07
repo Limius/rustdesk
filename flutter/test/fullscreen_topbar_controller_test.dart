@@ -265,5 +265,83 @@ void main() {
       expect(controller.isHoveringBar, isFalse);
       expect(controller.isHoveringHotspot, isFalse);
     });
+
+    testWidgets(
+        'peekOnEnterFullscreen shows bar for 2.4s then auto-hides unless hovered or pinned',
+        (tester) async {
+      final controller = FullscreenTopBarController();
+      addTearDown(controller.dispose);
+
+      // Enters fullscreen -> reveals immediately for 2400ms.
+      controller.peekOnEnterFullscreen();
+      expect(controller.isVisible, isTrue);
+      expect(controller.revealed, isTrue);
+
+      // Unrelated pointer exit while peeking must not cut the 2.4s peek short.
+      controller.onHotspotExit();
+      await tester.pump(const Duration(milliseconds: 2399));
+      expect(controller.isVisible, isTrue);
+
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(controller.isVisible, isFalse);
+
+      // Hovering bar during peek cancels peek timer and uses normal hide delay after exit.
+      controller.peekOnEnterFullscreen();
+      expect(controller.isVisible, isTrue);
+      await tester.pump(const Duration(milliseconds: 1000));
+      controller.onBarEnter();
+      await tester.pump(const Duration(milliseconds: 3000));
+      expect(controller.isVisible, isTrue);
+      controller.onBarExit();
+      await tester.pump(const Duration(milliseconds: 1200));
+      expect(controller.isVisible, isFalse);
+
+      // Pinning during peek locks bar open.
+      controller.peekOnEnterFullscreen();
+      controller.setPinned(true);
+      await tester.pump(const Duration(milliseconds: 3000));
+      expect(controller.isVisible, isTrue);
+    });
+
+    testWidgets(
+        'handleFullscreenPointerHover reveals on dy <= 26 (macOS) and hides after leaving',
+        (tester) async {
+      final controller = FullscreenTopBarController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerHover: (event) => handleFullscreenPointerHover(
+                controller,
+                event.localPosition,
+                isMacOS: true,
+              ),
+              child: const SizedBox.expand(),
+            ),
+          ),
+        ),
+      );
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(400, 300));
+      addTearDown(mouse.removePointer);
+
+      // Move inside macOS top 26px zone (e.g. y=24, below native menu bar) and jiggle slightly.
+      await mouse.moveTo(const Offset(400, 24));
+      await tester.pump(const Duration(milliseconds: 100));
+      await mouse.moveTo(const Offset(405, 26));
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(controller.isVisible, isTrue);
+
+      // Move out below exit threshold (y=100) and keep moving in remote canvas.
+      await mouse.moveTo(const Offset(405, 100));
+      await tester.pump(const Duration(milliseconds: 600));
+      await mouse.moveTo(const Offset(420, 220));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(controller.isVisible, isFalse);
+    });
   });
 }

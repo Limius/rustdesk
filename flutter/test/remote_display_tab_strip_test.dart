@@ -119,7 +119,7 @@ void main() {
   });
 
   testWidgets(
-      'hovering reveals open_in_new via opacity without shifting layout',
+      'hovering reveals fine open_in_new_rounded via opacity without shifting layout',
       (tester) async {
     final selected = <int>[];
     final detached = <int>[];
@@ -132,7 +132,7 @@ void main() {
     ));
 
     // Both monitor tabs reserve their fixed detach slot so hovering never shifts tabs.
-    final icons = find.byIcon(Icons.open_in_new);
+    final icons = find.byIcon(Icons.open_in_new_rounded);
     expect(icons, findsNWidgets(2));
     final monitor2RectBefore = tester.getRect(find.text('Monitor 2'));
     final allRectBefore = tester.getRect(find.text('All monitors'));
@@ -152,19 +152,28 @@ void main() {
               .first,
         );
 
-    expect(opacityForIcon(0).opacity, 0.85);
-    expect(ignoreForIcon(0).ignoring, isFalse);
+    // Neither selected nor unselected tab shows detach icon when not hovered.
+    expect(opacityForIcon(0).opacity, 0.0);
+    expect(ignoreForIcon(0).ignoring, isTrue);
     expect(opacityForIcon(1).opacity, 0.0);
     expect(ignoreForIcon(1).ignoring, isTrue);
 
-    // Hover Monitor 2 -> fades in detach button with zero layout shift.
+    // Hover Monitor 1 (selected) -> fades in detach icon cleanly.
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
     addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(find.text('Monitor 1')));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(opacityForIcon(0).opacity, 0.7);
+    expect(ignoreForIcon(0).ignoring, isFalse);
+
+    // Hover Monitor 2 -> fades in detach button with zero layout shift.
     await mouse.moveTo(tester.getCenter(find.text('Monitor 2')));
     await tester.pump(const Duration(milliseconds: 120));
 
-    expect(opacityForIcon(1).opacity, 0.85);
+    expect(opacityForIcon(0).opacity, 0.0);
+    expect(ignoreForIcon(0).ignoring, isTrue);
+    expect(opacityForIcon(1).opacity, 0.7);
     expect(ignoreForIcon(1).ignoring, isFalse);
     expect(tester.getRect(find.text('Monitor 2')), monitor2RectBefore);
     expect(tester.getRect(find.text('All monitors')), allRectBefore);
@@ -174,6 +183,48 @@ void main() {
 
     expect(detached, [1]);
     expect(selected, isEmpty);
+  });
+
+  testWidgets(
+      'uses clean rounded card without ClipRRect or top blue eyebrow bar',
+      (tester) async {
+    await tester.pumpWidget(buildStrip(
+      displayCount: 2,
+      currentDisplay: 0,
+      onDetachDisplay: (_) {},
+    ));
+
+    expect(find.byType(ClipRRect), findsNothing);
+
+    final badgeContainer = tester.widget<Container>(
+      find.ancestor(
+        of: find.text('1'),
+        matching: find.byType(Container),
+      ).first,
+    );
+    final badgeDecoration = badgeContainer.decoration as BoxDecoration;
+    expect(badgeDecoration.color, const Color(0xFF2563EB));
+    expect(badgeDecoration.borderRadius, BorderRadius.circular(5));
+
+    final selectedTabContainers = tester
+        .widgetList<Container>(
+          find.ancestor(
+            of: find.text('Monitor 1'),
+            matching: find.byType(Container),
+          ),
+        )
+        .where((c) =>
+            c.decoration is BoxDecoration &&
+            (c.decoration as BoxDecoration).color == Colors.white)
+        .toList();
+    expect(selectedTabContainers, hasLength(1));
+    final tabDecoration =
+        selectedTabContainers.first.decoration as BoxDecoration;
+    expect(tabDecoration.borderRadius, BorderRadius.circular(8));
+    expect(tabDecoration.border,
+        Border.all(color: const Color(0xFFCBD5E1), width: 1));
+    expect(tabDecoration.boxShadow, isNotNull);
+    expect(tabDecoration.boxShadow!.first.blurRadius, 3);
   });
 
   testWidgets('secondary tap opens context menu and notifies menu callbacks',

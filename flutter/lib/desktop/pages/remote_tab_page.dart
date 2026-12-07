@@ -22,6 +22,7 @@ import 'package:flutter_hbb/utils/multi_window_manager.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 import 'package:bot_toast/bot_toast.dart';
+import 'package:provider/provider.dart';
 
 import '../../common/widgets/dialog.dart';
 import '../../models/platform_model.dart';
@@ -138,14 +139,17 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
       backgroundColor: Theme.of(context).colorScheme.background,
       body: DesktopTab(
         controller: tabController,
+        barHeight: kDesktopModernRemoteTabBarHeight,
+        modernStyle: true,
         onWindowCloseButton: handleWindowCloseButton,
         middle: _ActiveSessionDisplayStrip(tabController: tabController),
         tail: Row(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             _ActiveSessionTailActions(tabController: tabController),
             _RelativeMouseModeHint(tabController: tabController),
-            const AddButton(),
+            const AddButton(modernStyle: true),
           ],
         ),
         selectedBorderColor: MyTheme.accent,
@@ -710,22 +714,36 @@ class _ActiveSessionDisplayStrip extends StatelessWidget {
             return const SizedBox.shrink();
           }
           final current = CurrentDisplayState.find(remotePage.id).value;
-          return Padding(
-            padding: const EdgeInsets.only(left: 6),
-            child: RemoteDisplayTabStrip(
-              displayCount: count,
-              currentDisplay: current,
-              supportAllDisplays: !isWeb && pi.isSupportMultiDisplay,
-              allowDisplaySwitch: allowSwitch,
-              height: kDesktopRemoteTabBarHeight - 1,
-              translator: translate,
-              onSelectDisplay: (index) {
-                openMonitorInTheSameTab(index, ffi, pi, updateCursorPos: false);
-              },
-              onDetachDisplay: (index) {
-                openMonitorInNewTabOrWindow(index, ffi.id, pi);
-              },
-            ),
+          final isLight = Theme.of(context).brightness == Brightness.light;
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Container(
+                width: 1,
+                height: 14,
+                margin: const EdgeInsets.symmetric(horizontal: 6),
+                color: isLight
+                    ? const Color(0xFFCBD5E1)
+                    : Colors.white.withOpacity(0.18),
+              ),
+              RemoteDisplayTabStrip(
+                displayCount: count,
+                currentDisplay: current,
+                supportAllDisplays: !isWeb && pi.isSupportMultiDisplay,
+                allowDisplaySwitch: allowSwitch,
+                roundedBottom: true,
+                height: 28.0,
+                translator: translate,
+                onSelectDisplay: (index) {
+                  openMonitorInTheSameTab(index, ffi, pi,
+                      updateCursorPos: false);
+                },
+                onDetachDisplay: (index) {
+                  openMonitorInNewTabOrWindow(index, ffi.id, pi);
+                },
+              ),
+            ],
           );
         });
       },
@@ -749,40 +767,44 @@ class _ActiveSessionTailActions extends StatelessWidget {
               ffi.inputModel.relativeMouseMode.value) {
             return const SizedBox.shrink();
           }
-          final toolbarState = remotePage.toolbarState;
-          final isExpanded =
-              toolbarState.hide.isFalse && toolbarState.collapse.isFalse;
           return Row(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              ActionIcon(
-                message: 'Adjust Window',
+              RemoteTopBarIconButton(
+                tooltip: 'Adjust Window',
                 icon: Icons.fit_screen_outlined,
-                iconSize: 15,
+                iconSize: 16,
                 onTap: () {
                   ScreenAdjustor(
                     id: remotePage.id,
                     ffi: ffi,
                     cbExitFullscreen: () => stateGlobal.setFullscreen(false),
-                  ).doAdjustWindow(context);
+                  ).adjustWindowToFitContent(context);
                 },
               ),
-              ActionIcon(
-                message: isExpanded ? 'Hide Toolbar' : 'Show Toolbar',
-                icon: Icons.tune,
-                iconSize: 15,
-                iconColor: isExpanded ? MyTheme.accent : null,
-                onTap: () {
-                  if (toolbarState.hide.isTrue) {
-                    toolbarState.switchHide(ffi.sessionId);
-                    if (toolbarState.collapse.isTrue) {
-                      toolbarState.switchCollapse(ffi.sessionId);
-                    }
-                  } else {
-                    toolbarState.switchCollapse(ffi.sessionId);
-                  }
-                },
+              const SizedBox(width: 2),
+              RemoteTopBarIconButton(
+                tooltip: 'Fullscreen',
+                icon: Icons.fullscreen_rounded,
+                iconSize: 17,
+                onTap: () => stateGlobal.setFullscreen(true),
               ),
+              const SizedBox(width: 2),
+              MultiProvider(
+                providers: [
+                  ChangeNotifierProvider<FfiModel>.value(value: ffi.ffiModel),
+                  ChangeNotifierProvider<RecordingModel>.value(
+                      value: ffi.recordingModel),
+                ],
+                child: RemoteMoreActionsButton(
+                  id: remotePage.id,
+                  ffi: ffi,
+                  state: remotePage.toolbarState,
+                  setFullscreen: (v) => stateGlobal.setFullscreen(v),
+                ),
+              ),
+              const SizedBox(width: 2),
             ],
           );
         });

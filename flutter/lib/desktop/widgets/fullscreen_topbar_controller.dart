@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show Offset;
 
 import 'package:flutter/foundation.dart';
 
@@ -43,6 +44,7 @@ FullscreenBarPosition parseFullscreenBarPosition(String? raw) {
 class FullscreenTopBarController extends ChangeNotifier {
   static const Duration defaultRevealDelay = Duration(milliseconds: 180);
   static const Duration defaultHideDelay = Duration(milliseconds: 1200);
+  static const Duration defaultPeekDuration = Duration(milliseconds: 2400);
 
   final Duration revealDelay;
   final Duration hideDelay;
@@ -60,6 +62,7 @@ class FullscreenTopBarController extends ChangeNotifier {
 
   Timer? _revealTimer;
   Timer? _hideTimer;
+  Timer? _peekTimer;
 
   FullscreenTopBarController({
     this.revealDelay = defaultRevealDelay,
@@ -85,12 +88,39 @@ class FullscreenTopBarController extends ChangeNotifier {
   bool get isAutoHideBlocked =>
       _pinned || _activeMenuCount > 0 || _isDraggingTab;
 
+  void peekOnEnterFullscreen({
+    Duration duration = defaultPeekDuration,
+  }) {
+    if (_disposed) return;
+    _cancelRevealTimer();
+    _cancelHideTimer();
+    _cancelPeekTimer();
+    if (!_revealed) {
+      _revealed = true;
+      notifyListeners();
+    }
+    if (isAutoHideBlocked || _hoveringBar || _hoveringHotspot) {
+      return;
+    }
+    _peekTimer = Timer(duration, () {
+      _peekTimer = null;
+      if (_disposed || isAutoHideBlocked || _hoveringBar || _hoveringHotspot) {
+        return;
+      }
+      if (_revealed) {
+        _revealed = false;
+        notifyListeners();
+      }
+    });
+  }
+
   void onHotspotEnter() {
     if (_disposed) return;
     _hoveringHotspot = true;
     _cancelHideTimer();
+    _cancelPeekTimer();
     if (isVisible) return;
-    _cancelRevealTimer();
+    if (_revealTimer != null) return;
     _revealTimer = Timer(revealDelay, () {
       _revealTimer = null;
       if (_disposed || !_hoveringHotspot) return;
@@ -105,9 +135,13 @@ class FullscreenTopBarController extends ChangeNotifier {
 
   void onHotspotExit() {
     if (_disposed) return;
+    final wasHoveringHotspot = _hoveringHotspot;
     _hoveringHotspot = false;
     if (!isVisible) {
       _cancelRevealTimer();
+      return;
+    }
+    if (!wasHoveringHotspot && (_hideTimer != null || _peekTimer != null)) {
       return;
     }
     if (!_hoveringBar) {
@@ -121,6 +155,7 @@ class FullscreenTopBarController extends ChangeNotifier {
     _hoveringBar = true;
     _cancelRevealTimer();
     _cancelHideTimer();
+    _cancelPeekTimer();
   }
 
   void onBarExit() {
@@ -137,6 +172,7 @@ class FullscreenTopBarController extends ChangeNotifier {
     if (_pinned) {
       _cancelRevealTimer();
       _cancelHideTimer();
+      _cancelPeekTimer();
       _revealed = true;
     } else if (!_hoveringBar && !_hoveringHotspot) {
       _scheduleHideIfAllowed();
@@ -151,6 +187,7 @@ class FullscreenTopBarController extends ChangeNotifier {
     _activeMenuCount++;
     _cancelRevealTimer();
     _cancelHideTimer();
+    _cancelPeekTimer();
     if (!_revealed) {
       _revealed = true;
     }
@@ -175,6 +212,7 @@ class FullscreenTopBarController extends ChangeNotifier {
     if (_isDraggingTab) {
       _cancelRevealTimer();
       _cancelHideTimer();
+      _cancelPeekTimer();
     } else if (_revealed && !_hoveringBar && !_hoveringHotspot) {
       _scheduleHideIfAllowed();
     }
@@ -197,6 +235,7 @@ class FullscreenTopBarController extends ChangeNotifier {
     if (_disposed) return;
     _cancelRevealTimer();
     _cancelHideTimer();
+    _cancelPeekTimer();
     _hoveringHotspot = false;
     _hoveringBar = false;
     if (!_pinned && _revealed) {
@@ -236,11 +275,41 @@ class FullscreenTopBarController extends ChangeNotifier {
     _hideTimer = null;
   }
 
+  void _cancelPeekTimer() {
+    _peekTimer?.cancel();
+    _peekTimer = null;
+  }
+
   @override
   void dispose() {
     _disposed = true;
     _cancelRevealTimer();
     _cancelHideTimer();
+    _cancelPeekTimer();
     super.dispose();
+  }
+}
+
+void handleFullscreenPointerHover(
+  FullscreenTopBarController controller,
+  Offset localPosition, {
+  required bool isMacOS,
+}) {
+  final pos = controller.position;
+  final isVisible = controller.isVisible;
+  if (pos == FullscreenBarPosition.leftDock) {
+    if (localPosition.dx <= 20.0) {
+      controller.onHotspotEnter();
+    } else if (localPosition.dx > 56.0 && !controller.isHoveringBar) {
+      controller.onHotspotExit();
+    }
+    return;
+  }
+  final enterY = isMacOS ? 26.0 : 12.0;
+  final exitY = isVisible ? 56.0 : 32.0;
+  if (localPosition.dy <= enterY) {
+    controller.onHotspotEnter();
+  } else if (localPosition.dy > exitY && !controller.isHoveringBar) {
+    controller.onHotspotExit();
   }
 }

@@ -353,10 +353,8 @@ class _ToolbarTheme {
   static const double menuButtonBorderRadius = 3.0;
 
   static Color borderColor(BuildContext context) =>
-      MyTheme.color(context).border3 ?? MyTheme.border;
-
-  static Color? dividerColor(BuildContext context) =>
-      MyTheme.color(context).divider;
+      Theme.of(context).extension<ColorThemeExtension>()?.border3 ??
+      MyTheme.border;
 
   static MenuStyle defaultMenuStyle(BuildContext context) => MenuStyle(
         side: MaterialStateProperty.all(BorderSide(
@@ -685,10 +683,15 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       }
     });
     _fullscreenStateWorker = ever<bool>(stateGlobal.fullscreen, (fs) {
-      if (!fs) {
+      if (fs) {
+        _fullscreenController.peekOnEnterFullscreen();
+      } else {
         _fullscreenController.collapseImmediately();
       }
     });
+    if (stateGlobal.fullscreen.isTrue) {
+      _fullscreenController.peekOnEnterFullscreen();
+    }
   }
 
   @override
@@ -731,7 +734,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       if (stateGlobal.fullscreen.isTrue) {
         return _buildFullscreenTopBar(context);
       }
-      if (stateGlobal.showTabBar.isTrue && collapse.isTrue) {
+      if (stateGlobal.showTabBar.isTrue) {
         return const SizedBox.shrink();
       }
       final edge = _edge.value;
@@ -791,33 +794,41 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         final hiddenOffset =
             isVertical ? const Offset(-1.2, 0) : const Offset(0, -1.2);
 
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            _buildFullscreenHotspot(pos, isVisible, hotspotVisible),
-            Align(
-              alignment:
-                  isVertical ? Alignment.centerLeft : Alignment.topCenter,
-              child: Padding(
-                padding: _fullscreenBarSideMargin(pos),
-                child: IgnorePointer(
-                  ignoring: !isVisible,
-                  child: AnimatedSlide(
-                    offset: isVisible ? Offset.zero : hiddenOffset,
-                    duration: const Duration(milliseconds: 200),
-                    curve: Curves.easeOutCubic,
-                    child: AnimatedOpacity(
-                      opacity: isVisible ? 1.0 : 0.0,
+        return Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerHover: (event) => handleFullscreenPointerHover(
+            _fullscreenController,
+            event.localPosition,
+            isMacOS: isMacOS,
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              _buildFullscreenHotspot(pos, isVisible, hotspotVisible),
+              Align(
+                alignment:
+                    isVertical ? Alignment.centerLeft : Alignment.topCenter,
+                child: Padding(
+                  padding: _fullscreenBarSideMargin(pos),
+                  child: IgnorePointer(
+                    ignoring: !isVisible,
+                    child: AnimatedSlide(
+                      offset: isVisible ? Offset.zero : hiddenOffset,
                       duration: const Duration(milliseconds: 200),
                       curve: Curves.easeOutCubic,
-                      child: MouseRegion(
-                        onEnter: (_) => _fullscreenController.onBarEnter(),
-                        onExit: (_) => _fullscreenController.onBarExit(),
-                        child: ColoredBox(
-                          color: Colors.transparent,
-                          child: Padding(
-                            padding: _fullscreenBarEdgeBridgePadding(pos),
-                            child: _buildFullscreenBarSurface(context, pos),
+                      child: AnimatedOpacity(
+                        opacity: isVisible ? 1.0 : 0.0,
+                        duration: const Duration(milliseconds: 200),
+                        curve: Curves.easeOutCubic,
+                        child: MouseRegion(
+                          onEnter: (_) => _fullscreenController.onBarEnter(),
+                          onExit: (_) => _fullscreenController.onBarExit(),
+                          child: ColoredBox(
+                            color: Colors.transparent,
+                            child: Padding(
+                              padding: _fullscreenBarEdgeBridgePadding(pos),
+                              child: _buildFullscreenBarSurface(context, pos),
+                            ),
                           ),
                         ),
                       ),
@@ -825,8 +836,8 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         );
       },
     );
@@ -867,8 +878,8 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         isVertical ? Alignment.centerLeft : Alignment.topCenter;
     final double width = pos == FullscreenBarPosition.topFull
         ? double.infinity
-        : (pos == FullscreenBarPosition.topCenter ? 360.0 : 4.0);
-    final double height = isVertical ? 220.0 : (isMacOS ? 6.0 : 4.0);
+        : (pos == FullscreenBarPosition.topCenter ? 360.0 : 14.0);
+    final double height = isVertical ? 220.0 : (isMacOS ? 14.0 : 6.0);
 
     return Align(
       alignment: alignment,
@@ -880,16 +891,24 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
           width: width,
           height: height,
           child: hotspotVisible
-              ? Center(
-                  child: Container(
-                    width: isVertical ? 3.0 : 120.0,
-                    height: isVertical ? 120.0 : 3.0,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.55),
-                      borderRadius: BorderRadius.circular(1.5),
-                      border: Border.all(
-                        color: Colors.black.withOpacity(0.28),
-                        width: 0.5,
+              ? Align(
+                  alignment: isVertical
+                      ? Alignment.centerLeft
+                      : Alignment.topCenter,
+                  child: Padding(
+                    padding: isVertical
+                        ? const EdgeInsets.only(left: 1.5)
+                        : const EdgeInsets.only(top: 1.5),
+                    child: Container(
+                      width: isVertical ? 3.0 : 120.0,
+                      height: isVertical ? 120.0 : 3.0,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.55),
+                        borderRadius: BorderRadius.circular(1.5),
+                        border: Border.all(
+                          color: Colors.black.withOpacity(0.28),
+                          width: 0.5,
+                        ),
                       ),
                     ),
                   ),
@@ -910,13 +929,18 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
     final isTopFull = pos == FullscreenBarPosition.topFull;
 
     final surfaceColor = isTopFull
-        ? (isLight ? const Color(0xFFF1F5F9) : const Color(0xFF18191E))
+        ? (isLight ? const Color(0xFFEAECEF) : const Color(0xFF1B1E24))
         : (isLight
-            ? Colors.white.withOpacity(0.96)
-            : const Color(0xFF1E2028).withOpacity(0.95));
-    final borderColor = isLight
+            ? const Color(0xFFF8FAFC).withOpacity(0.96)
+            : const Color(0xFF1E222A).withOpacity(0.95));
+    final borderColor = isTopFull
+        ? (isLight ? const Color(0xFFD5D9E0) : const Color(0xFF2D333F))
+        : (isLight
+            ? const Color(0xFFCBD5E1)
+            : Colors.white.withOpacity(0.16));
+    final dividerColor = isLight
         ? const Color(0xFFCBD5E1)
-        : Colors.white.withOpacity(0.16);
+        : Colors.white.withOpacity(0.18);
     final borderRadius =
         isTopFull ? BorderRadius.zero : BorderRadius.circular(10.0);
 
@@ -924,74 +948,61 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
     final onClosed = _fullscreenController.endMenuInteraction;
 
     final actionButtons = <Widget>[
-      _ControlMenu(
+      RemoteTopBarIconButton(
+        icon: Icons.fit_screen_outlined,
+        iconSize: 16,
+        tooltip: 'Adjust Window',
+        onTap: () {
+          ScreenAdjustor(
+            id: widget.id,
+            ffi: widget.ffi,
+            cbExitFullscreen: () => _setFullscreen(false),
+          ).adjustWindowToFitContent(context);
+        },
+      ),
+      SizedBox(width: isVertical ? 0 : 2, height: isVertical ? 2 : 0),
+      RemoteMoreActionsButton(
         id: widget.id,
         ffi: widget.ffi,
         state: widget.state,
-        onMenuOpened: onOpened,
-        onMenuClosed: onClosed,
-      ),
-      if (bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) !=
-          'Y')
-        _DisplayMenu(
-          id: widget.id,
-          ffi: widget.ffi,
-          state: widget.state,
-          setFullscreen: _setFullscreen,
-          onMenuOpened: onOpened,
-          onMenuClosed: onClosed,
-        ),
-      if (widget.ffi.connType == ConnType.defaultConn &&
-          bind.mainGetBuildinOption(
-                  key: kOptionHideToolbarKeyboardSettings) !=
-              'Y')
-        _KeyboardMenu(
-          id: widget.id,
-          ffi: widget.ffi,
-          onMenuOpened: onOpened,
-          onMenuClosed: onClosed,
-        ),
-      _ChatMenu(
-        id: widget.id,
-        ffi: widget.ffi,
-        onMenuOpened: onOpened,
-        onMenuClosed: onClosed,
-      ),
-      if (!isWeb)
-        _VoiceCallMenu(
-          id: widget.id,
-          ffi: widget.ffi,
-          onMenuOpened: onOpened,
-          onMenuClosed: onClosed,
-        ),
-      if (!isWeb) const _RecordMenu(),
-      _FullscreenPositionMenu(
-        ffi: widget.ffi,
-        controller: _fullscreenController,
-        onSelectPosition: (nextPos) {
+        setFullscreen: _setFullscreen,
+        fullscreenController: _fullscreenController,
+        onSelectFullscreenPosition: (nextPos) {
           _fullscreenController.setPosition(nextPos);
           bind.mainSetLocalOption(
             key: kOptionRemoteFullscreenBarPosition,
             value: nextPos.storageValue,
           );
         },
-        onToggleHotspotVisible: (visible) {
+        onToggleFullscreenHotspotVisible: (visible) {
           _fullscreenController.setHotspotVisible(visible);
           mainSetLocalBoolOption(
             kOptionRemoteFullscreenBarHotspotVisible,
             visible,
           );
         },
+        onMenuOpened: onOpened,
+        onMenuClosed: onClosed,
       ),
-      _PinMenu(state: widget.state),
-      _IconMenuButton(
-        icon: const Icon(Icons.fullscreen_exit, color: Colors.white, size: 18),
+      SizedBox(width: isVertical ? 0 : 2, height: isVertical ? 2 : 0),
+      Obx(
+        () => RemoteTopBarIconButton(
+          icon: widget.state.pin
+              ? Icons.push_pin_rounded
+              : Icons.push_pin_outlined,
+          iconSize: 16,
+          active: widget.state.pin,
+          tooltip: widget.state.pin ? 'Unpin Toolbar' : 'Pin Toolbar',
+          onTap: widget.state.switchPin,
+        ),
+      ),
+      SizedBox(width: isVertical ? 0 : 2, height: isVertical ? 2 : 0),
+      RemoteTopBarIconButton(
+        icon: Icons.fullscreen_exit_rounded,
+        iconSize: 17,
         tooltip: 'Exit Fullscreen',
-        color: _ToolbarTheme.inactiveColor,
-        hoverColor: _ToolbarTheme.hoverInactiveColor,
-        onPressed: () => _setFullscreen(false),
+        onTap: () => _setFullscreen(false),
       ),
-      _CloseMenu(id: widget.id, ffi: widget.ffi),
     ];
 
     final displayStrip = Obx(() {
@@ -1010,8 +1021,8 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         allowDisplaySwitch: allowSwitch,
         direction: isVertical ? Axis.vertical : Axis.horizontal,
         allowTearOff: !isVertical,
-        roundedBottom: !isTopFull,
-        height: 30.0,
+        roundedBottom: true,
+        height: 28.0,
         translator: translate,
         onSelectDisplay: (index) {
           openMonitorInTheSameTab(index, widget.ffi, pi,
@@ -1030,22 +1041,23 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
               children: [
                 strip,
                 Container(
-                  width: 24,
+                  width: 14,
                   height: 1,
-                  margin: const EdgeInsets.symmetric(vertical: 4),
-                  color: borderColor,
+                  margin: const EdgeInsets.symmetric(vertical: 5),
+                  color: dividerColor,
                 ),
               ],
             )
           : Row(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 strip,
                 Container(
                   width: 1,
-                  height: 20,
+                  height: 14,
                   margin: const EdgeInsets.symmetric(horizontal: 6),
-                  color: borderColor,
+                  color: dividerColor,
                 ),
               ],
             );
@@ -1056,7 +1068,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       barContent = SingleChildScrollView(
         scrollDirection: Axis.vertical,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1067,34 +1079,39 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         ),
       );
     } else if (isTopFull) {
-      barContent = Padding(
-        padding: const EdgeInsets.only(top: 4, left: 10, right: 10),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(
-              child: Align(
-                alignment: Alignment.bottomLeft,
-                child: displayStrip,
+      barContent = SizedBox(
+        height: kDesktopModernRemoteTabBarHeight,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: displayStrip,
+                ),
               ),
-            ),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: actionButtons,
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: actionButtons,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       );
     } else {
       barContent = SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
           child: Row(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               displayStrip,
               ...actionButtons,
@@ -1104,13 +1121,17 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       );
     }
 
+    final shadowColor =
+        Theme.of(context).extension<ColorThemeExtension>()?.shadow ??
+            Colors.black.withOpacity(0.18);
+
     return Material(
       elevation: isTopFull ? 2 : 6,
-      shadowColor: MyTheme.color(context).shadow,
+      shadowColor: shadowColor,
       color: surfaceColor,
       borderRadius: borderRadius,
       child: Theme(
-        data: themeData(),
+        data: _toolbarMenuThemeData(context),
         child: GestureDetector(
           behavior: HitTestBehavior.translucent,
           onSecondaryTapUp: (details) =>
@@ -1358,31 +1379,108 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
     );
   }
 
-  ThemeData themeData() {
-    return Theme.of(context).copyWith(
-      menuButtonTheme: MenuButtonThemeData(
-        style: ButtonStyle(
-          minimumSize: MaterialStatePropertyAll(Size(64, 32)),
-          textStyle: MaterialStatePropertyAll(
-            TextStyle(fontWeight: FontWeight.normal),
+  ThemeData themeData() => _toolbarMenuThemeData(context);
+}
+
+ThemeData _toolbarMenuThemeData(BuildContext context) {
+  return Theme.of(context).copyWith(
+    menuButtonTheme: MenuButtonThemeData(
+      style: ButtonStyle(
+        minimumSize: MaterialStatePropertyAll(Size(64, 32)),
+        textStyle: MaterialStatePropertyAll(
+          TextStyle(fontWeight: FontWeight.normal),
+        ),
+        shape: MaterialStatePropertyAll(RoundedRectangleBorder(
+            borderRadius:
+                BorderRadius.circular(_ToolbarTheme.menuButtonBorderRadius))),
+      ),
+    ),
+    dividerTheme: DividerThemeData(
+      space: _ToolbarTheme.dividerSpaceToAction,
+      color: Theme.of(context).extension<ColorThemeExtension>()?.divider ??
+          Theme.of(context).dividerColor,
+    ),
+    menuBarTheme: MenuBarThemeData(
+        style: MenuStyle(
+      padding: MaterialStatePropertyAll(EdgeInsets.zero),
+      elevation: MaterialStatePropertyAll(0),
+      shape: MaterialStatePropertyAll(BeveledRectangleBorder()),
+    ).copyWith(
+            backgroundColor:
+                Theme.of(context).menuBarTheme.style?.backgroundColor)),
+  );
+}
+
+class RemoteTopBarIconButton extends StatefulWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onTap;
+  final double iconSize;
+  final bool active;
+  final Color? iconColor;
+
+  const RemoteTopBarIconButton({
+    Key? key,
+    required this.icon,
+    required this.tooltip,
+    this.onTap,
+    this.iconSize = 16.0,
+    this.active = false,
+    this.iconColor,
+  }) : super(key: key);
+
+  @override
+  State<RemoteTopBarIconButton> createState() => _RemoteTopBarIconButtonState();
+}
+
+class _RemoteTopBarIconButtonState extends State<RemoteTopBarIconButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    const activeColor = Color(0xFF2563EB);
+    final idleIconColor = widget.iconColor ??
+        (isLight ? const Color(0xFF334155) : const Color(0xFFE2E8F0));
+    final fgColor = widget.active ? activeColor : idleIconColor;
+    final bgColor = widget.active
+        ? activeColor.withOpacity(_hovered ? 0.18 : 0.12)
+        : (_hovered
+            ? (isLight
+                ? Colors.black.withOpacity(0.06)
+                : Colors.white.withOpacity(0.10))
+            : Colors.transparent);
+
+    return Tooltip(
+      message: translate(widget.tooltip),
+      waitDuration: const Duration(milliseconds: 500),
+      child: MouseRegion(
+        cursor: widget.onTap != null
+            ? SystemMouseCursors.click
+            : SystemMouseCursors.basic,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: Material(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(7),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(7),
+            hoverColor: Colors.transparent,
+            onTap: widget.onTap,
+            child: SizedBox(
+              width: 28,
+              height: 28,
+              child: Center(
+                child: Icon(
+                  widget.icon,
+                  size: widget.iconSize,
+                  color: widget.onTap == null ? Colors.grey : fgColor,
+                ),
+              ),
+            ),
           ),
-          shape: MaterialStatePropertyAll(RoundedRectangleBorder(
-              borderRadius:
-                  BorderRadius.circular(_ToolbarTheme.menuButtonBorderRadius))),
         ),
       ),
-      dividerTheme: DividerThemeData(
-        space: _ToolbarTheme.dividerSpaceToAction,
-        color: _ToolbarTheme.dividerColor(context),
-      ),
-      menuBarTheme: MenuBarThemeData(
-          style: MenuStyle(
-        padding: MaterialStatePropertyAll(EdgeInsets.zero),
-        elevation: MaterialStatePropertyAll(0),
-        shape: MaterialStatePropertyAll(BeveledRectangleBorder()),
-      ).copyWith(
-              backgroundColor:
-                  Theme.of(context).menuBarTheme.style?.backgroundColor)),
     );
   }
 }
@@ -1410,11 +1508,27 @@ class _PinMenu extends StatelessWidget {
 
 class _MobileActionMenu extends StatelessWidget {
   final FFI ffi;
-  const _MobileActionMenu({Key? key, required this.ffi}) : super(key: key);
+  final bool asMenuItem;
+  const _MobileActionMenu({
+    Key? key,
+    required this.ffi,
+    this.asMenuItem = false,
+  }) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
-    if (!ffi.ffiModel.isPeerAndroid) return Offstage();
+    if (!ffi.ffiModel.isPeerAndroid) {
+      return asMenuItem ? const SizedBox.shrink() : Offstage();
+    }
+    if (asMenuItem) {
+      return MenuButton(
+        leadingIcon: const Icon(Icons.smartphone_outlined, size: 16),
+        child: Text(translate('Mobile Actions')),
+        onPressed: () => ffi.dialogManager.setMobileActionsOverlayVisible(
+            !ffi.dialogManager.mobileActionsOverlayVisible.value),
+        ffi: ffi,
+      );
+    }
     return Obx(() => _IconMenuButton(
           assetName: 'assets/actions_mobile.svg',
           tooltip: 'Mobile Actions',
@@ -1754,12 +1868,52 @@ class _MonitorMenu extends StatelessWidget {
   }
 }
 
+List<Widget> _buildControlMenuChildren(
+    BuildContext context, String id, FFI ffi) {
+  return toolbarControls(context, id, ffi).map((e) {
+    if (e.divider) {
+      return const Divider();
+    } else {
+      final hint =
+          e.actionId == null ? null : ShortcutDisplay.formatFor(e.actionId!);
+      final child = hint == null
+          ? e.child
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(child: e.child),
+                Flexible(
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 16),
+                    child: Text(
+                      hint,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(context).hintColor,
+                          ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+      return MenuButton(
+        child: child,
+        onPressed: e.onPressed,
+        ffi: ffi,
+        trailingIcon: e.trailingIcon,
+      );
+    }
+  }).toList();
+}
+
 class _ControlMenu extends StatelessWidget {
   final String id;
   final FFI ffi;
   final ToolbarState state;
   final VoidCallback? onMenuOpened;
   final VoidCallback? onMenuClosed;
+  final bool asSubmenuItem;
   _ControlMenu({
     Key? key,
     required this.id,
@@ -1767,56 +1921,29 @@ class _ControlMenu extends StatelessWidget {
     required this.state,
     this.onMenuOpened,
     this.onMenuClosed,
+    this.asSubmenuItem = false,
   }) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
-    return _IconSubmenuButton(
-        tooltip: 'Control Actions',
-        svg: "assets/actions.svg",
-        color: _ToolbarTheme.blueColor,
-        hoverColor: _ToolbarTheme.hoverBlueColor,
+    if (asSubmenuItem) {
+      return _SubmenuButton(
         ffi: ffi,
-        onMenuOpened: onMenuOpened,
-        onMenuClosed: onMenuClosed,
-        menuChildrenGetter: (_) => toolbarControls(context, id, ffi).map((e) {
-              if (e.divider) {
-                return Divider();
-              } else {
-                final hint = e.actionId == null
-                    ? null
-                    : ShortcutDisplay.formatFor(e.actionId!);
-                final child = hint == null
-                    ? e.child
-                    : Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Flexible(child: e.child),
-                          Flexible(
-                            child: Padding(
-                              padding: const EdgeInsets.only(left: 16),
-                              child: Text(
-                                hint,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodySmall
-                                    ?.copyWith(
-                                      color: Theme.of(context).hintColor,
-                                    ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      );
-                return MenuButton(
-                    child: child,
-                    onPressed: e.onPressed,
-                    ffi: ffi,
-                    trailingIcon: e.trailingIcon);
-              }
-            }).toList());
+        leadingIcon: const Icon(Icons.tune_rounded, size: 16),
+        child: Text(translate('Control Actions')),
+        menuChildren: _buildControlMenuChildren(context, id, ffi),
+      );
+    }
+    return _IconSubmenuButton(
+      tooltip: 'Control Actions',
+      svg: "assets/actions.svg",
+      color: _ToolbarTheme.blueColor,
+      hoverColor: _ToolbarTheme.hoverBlueColor,
+      ffi: ffi,
+      onMenuOpened: onMenuOpened,
+      onMenuClosed: onMenuClosed,
+      menuChildrenGetter: (_) => _buildControlMenuChildren(context, id, ffi),
+    );
   }
 }
 
@@ -2010,7 +2137,7 @@ class ScreenAdjustor {
             : 0.0;
         final windowEdge = kWindowBorderWidth + resizePadding;
         horizontalEdges = windowEdge * 2;
-        verticalEdges = kDesktopRemoteTabBarHeight + windowEdge * 2;
+        verticalEdges = stateGlobal.restoredTabBarHeight + windowEdge * 2;
       } else {
         horizontalEdges = CanvasModel.leftToEdge + CanvasModel.rightToEdge;
         verticalEdges = CanvasModel.topToEdge + CanvasModel.bottomToEdge;
@@ -2133,6 +2260,166 @@ class ScreenAdjustor {
     }
   }
 
+  @visibleForTesting
+  static Rect? computeFittedWindowFrame({
+    required Rect wndRect,
+    required Rect visibleFrame,
+    required int displayWidth,
+    required int displayHeight,
+    required double scale,
+    required double magicWidth,
+    required double magicHeight,
+    required double horizontalEdges,
+    required double verticalEdges,
+  }) {
+    if (displayWidth <= 0 || displayHeight <= 0 || scale <= 0) {
+      return null;
+    }
+    final safeMagicW = magicWidth < 0 ? 0.0 : magicWidth;
+    final safeMagicH = magicHeight < 0 ? 0.0 : magicHeight;
+    final maxCanvasW =
+        (visibleFrame.width - safeMagicW) / scale - horizontalEdges;
+    final maxCanvasH =
+        (visibleFrame.height - safeMagicH) / scale - verticalEdges;
+    if (maxCanvasW < 200 || maxCanvasH < 200) {
+      return null;
+    }
+
+    final currentCanvasW =
+        (wndRect.width - safeMagicW) / scale - horizontalEdges;
+    double targetCanvasW = currentCanvasW.clamp(300.0, maxCanvasW).toDouble();
+    double targetCanvasH = targetCanvasW * displayHeight / displayWidth;
+    if (targetCanvasH > maxCanvasH) {
+      targetCanvasH = maxCanvasH;
+      targetCanvasW = targetCanvasH * displayWidth / displayHeight;
+    }
+    if (targetCanvasW < 200 || targetCanvasH < 200) {
+      return null;
+    }
+
+    final targetW = (targetCanvasW + horizontalEdges) * scale + safeMagicW;
+    final targetH = (targetCanvasH + verticalEdges) * scale + safeMagicH;
+    double left = wndRect.left + (wndRect.width - targetW) / 2;
+    double top = wndRect.top + (wndRect.height - targetH) / 2;
+    if (left < visibleFrame.left) {
+      left = visibleFrame.left;
+    }
+    if (top < visibleFrame.top) {
+      top = visibleFrame.top;
+    }
+    if (left + targetW > visibleFrame.right) {
+      left = visibleFrame.right - targetW;
+    }
+    if (top + targetH > visibleFrame.bottom) {
+      top = visibleFrame.bottom - targetH;
+    }
+    return Rect.fromLTWH(left, top, targetW, targetH);
+  }
+
+  Future<void> adjustWindowToFitContent([BuildContext? context]) async {
+    if (isWeb) return;
+    final views = WidgetsBinding.instance.platformDispatcher.views;
+    if (context == null && views.isEmpty) {
+      return;
+    }
+    final view = (context != null && context.mounted)
+        ? View.of(context)
+        : (views.isNotEmpty ? views.first : null);
+    if (view == null) return;
+
+    final currentViewStyle =
+        await bind.sessionGetViewStyle(sessionId: ffi.sessionId) ?? '';
+    if (currentViewStyle != kRemoteViewStyleAdaptive) {
+      await bind.sessionSetViewStyle(
+        sessionId: ffi.sessionId,
+        value: kRemoteViewStyleAdaptive,
+      );
+      await ffi.canvasModel.updateViewStyle();
+    }
+
+    final wc = WindowController.fromWindowId(windowId);
+    final wasFullscreen = isFullscreen;
+    if (wasFullscreen) {
+      cbExitFullscreen();
+      await Future.delayed(const Duration(milliseconds: 700));
+    }
+    final maximized = await isWindowMaximized();
+    if (maximized == true) {
+      try {
+        await wc.unmaximize();
+        stateGlobal.setMaximized(false);
+        await Future.delayed(const Duration(milliseconds: 250));
+      } catch (_) {}
+    }
+
+    await updateScreen();
+    final screen = _screen;
+    if (screen == null) return;
+
+    final Rect wndRect;
+    try {
+      wndRect = await wc.getFrame();
+    } catch (e) {
+      debugPrint('Failed to get frame of window $windowId: $e');
+      return;
+    }
+
+    final scale = isWindows ? screen.scaleFactor : 1.0;
+    final mediaSize = MediaQueryData.fromView(view).size;
+    double magicW = wndRect.width - mediaSize.width * scale;
+    double magicH = wndRect.height - mediaSize.height * scale;
+    if (isWindows && wasFullscreen) {
+      magicW = 16.0;
+      magicH = 9.0;
+    }
+
+    final isWayland = isLinux && bind.mainCurrentIsWayland();
+    final isX11 = isLinux && !isWayland;
+    final visibleFrame = await _getEffectiveScreenFrame(
+          screen: screen,
+          isWayland: isWayland,
+          isX11: isX11,
+          forMenu: false,
+        ) ??
+        screen.visibleFrame;
+
+    final double horizontalEdges;
+    final double verticalEdges;
+    if (wasFullscreen) {
+      final resizePadding =
+          isLinux && !kUseCompatibleUiMode ? kDragToResizeAreaPaddingSize : 0.0;
+      final windowEdge = kWindowBorderWidth + resizePadding;
+      horizontalEdges = windowEdge * 2;
+      verticalEdges = (stateGlobal.showTabBar.isTrue
+              ? stateGlobal.restoredTabBarHeight
+              : 0.0) +
+          windowEdge * 2;
+    } else {
+      horizontalEdges = CanvasModel.leftToEdge + CanvasModel.rightToEdge;
+      verticalEdges = CanvasModel.topToEdge + CanvasModel.bottomToEdge;
+    }
+
+    final canvasModel = ffi.canvasModel;
+    final frame = computeFittedWindowFrame(
+      wndRect: wndRect,
+      visibleFrame: visibleFrame,
+      displayWidth: canvasModel.getDisplayWidth(),
+      displayHeight: canvasModel.getDisplayHeight(),
+      scale: scale,
+      magicWidth: magicW,
+      magicHeight: magicH,
+      horizontalEdges: horizontalEdges,
+      verticalEdges: verticalEdges,
+    );
+    if (frame == null) return;
+
+    try {
+      await wc.setFrame(frame);
+      stateGlobal.setMaximized(false);
+      await ffi.canvasModel.updateViewStyle();
+    } catch (_) {}
+  }
+
   updateScreen() async {
     _screen = await _getCurrentScreen();
   }
@@ -2181,6 +2468,7 @@ class _DisplayMenu extends StatefulWidget {
   final Function(bool) setFullscreen;
   final VoidCallback? onMenuOpened;
   final VoidCallback? onMenuClosed;
+  final bool asSubmenuItem;
   const _DisplayMenu({
     required this.id,
     required this.ffi,
@@ -2188,6 +2476,7 @@ class _DisplayMenu extends StatefulWidget {
     required this.setFullscreen,
     this.onMenuOpened,
     this.onMenuClosed,
+    this.asSubmenuItem = false,
   });
 
   @override
@@ -2226,11 +2515,11 @@ class _DisplayMenuState extends State<_DisplayMenu> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    menuChildrenGetter(_IconSubmenuButtonState state) {
+    List<Widget> buildMenuChildren(VoidCallback refreshMenu) {
       final menuChildren = <Widget>[
         _screenAdjustor.adjustWindow(context),
         viewStyle(customPercent: _customPercent),
-        scrollStyle(state, colorScheme),
+        scrollStyle(refreshMenu, colorScheme),
         imageQuality(),
         codec(),
         if (ffi.connType == ConnType.defaultConn)
@@ -2281,6 +2570,17 @@ class _DisplayMenuState extends State<_DisplayMenu> {
       return menuChildren;
     }
 
+    if (widget.asSubmenuItem) {
+      return _SubmenuButton(
+        ffi: widget.ffi,
+        leadingIcon: const Icon(Icons.display_settings_outlined, size: 16),
+        child: Text(translate('Display Settings')),
+        menuChildren: buildMenuChildren(() {
+          if (mounted) setState(() {});
+        }),
+      );
+    }
+
     return _IconSubmenuButton(
       tooltip: 'Display Settings',
       svg: "assets/display.svg",
@@ -2289,7 +2589,8 @@ class _DisplayMenuState extends State<_DisplayMenu> {
       hoverColor: _ToolbarTheme.hoverBlueColor,
       onMenuOpened: widget.onMenuOpened,
       onMenuClosed: widget.onMenuClosed,
-      menuChildrenGetter: menuChildrenGetter,
+      menuChildrenGetter: (state) =>
+          buildMenuChildren(() => state.setState(() {})),
     );
   }
 
@@ -2353,7 +2654,7 @@ class _DisplayMenuState extends State<_DisplayMenu> {
     });
   }
 
-  scrollStyle(_IconSubmenuButtonState state, ColorScheme colorScheme) {
+  scrollStyle(VoidCallback refreshMenu, ColorScheme colorScheme) {
     return futureBuilder(future: () async {
       final viewStyle =
           await bind.sessionGetViewStyle(sessionId: ffi.sessionId) ?? '';
@@ -2379,7 +2680,7 @@ class _DisplayMenuState extends State<_DisplayMenu> {
         await bind.sessionSetScrollStyle(
             sessionId: ffi.sessionId, value: value);
         widget.ffi.canvasModel.updateScrollStyle();
-        state.setState(() {});
+        refreshMenu();
       }
 
       onChangeEdgeScrollEdgeThickness(double? value) async {
@@ -2388,7 +2689,7 @@ class _DisplayMenuState extends State<_DisplayMenu> {
         await bind.sessionSetEdgeScrollEdgeThickness(
             sessionId: ffi.sessionId, value: newThickness);
         widget.ffi.canvasModel.updateEdgeScrollEdgeThickness(newThickness);
-        state.setState(() {});
+        refreshMenu();
       }
 
       return Obx(() => Column(children: [
@@ -3020,12 +3321,14 @@ class _KeyboardMenu extends StatelessWidget {
   final FFI ffi;
   final VoidCallback? onMenuOpened;
   final VoidCallback? onMenuClosed;
+  final bool asSubmenuItem;
   _KeyboardMenu({
     Key? key,
     required this.id,
     required this.ffi,
     this.onMenuOpened,
     this.onMenuClosed,
+    this.asSubmenuItem = false,
   }) : super(key: key);
 
   PeerInfo get pi => ffi.ffiModel.pi;
@@ -3033,7 +3336,9 @@ class _KeyboardMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     var ffiModel = Provider.of<FfiModel>(context);
-    if (!ffiModel.keyboard) return Offstage();
+    if (!ffiModel.keyboard) {
+      return asSubmenuItem ? const SizedBox.shrink() : Offstage();
+    }
     toolbarToggles() {
       final toggles = toolbarKeyboardToggles(ffi)
           .map((e) => CkbMenuButton(
@@ -3048,6 +3353,30 @@ class _KeyboardMenu extends StatelessWidget {
       return toggles;
     }
 
+    List<Widget> buildChildren() => [
+          keyboardMode(),
+          localKeyboardType(),
+          inputSource(),
+          Divider(),
+          viewMode(),
+          if ([kPeerPlatformWindows, kPeerPlatformMacOS, kPeerPlatformLinux]
+              .contains(pi.platform))
+            showMyCursor(),
+          Divider(),
+          ...toolbarToggles(),
+          ...mouseSpeed(),
+          ...mobileActions(),
+        ];
+
+    if (asSubmenuItem) {
+      return _SubmenuButton(
+        ffi: ffi,
+        leadingIcon: const Icon(Icons.keyboard_outlined, size: 16),
+        child: Text(translate('Keyboard Settings')),
+        menuChildren: buildChildren(),
+      );
+    }
+
     return _IconSubmenuButton(
         tooltip: 'Keyboard Settings',
         svg: "assets/keyboard_mouse.svg",
@@ -3056,20 +3385,7 @@ class _KeyboardMenu extends StatelessWidget {
         hoverColor: _ToolbarTheme.hoverBlueColor,
         onMenuOpened: onMenuOpened,
         onMenuClosed: onMenuClosed,
-        menuChildrenGetter: (_) => [
-              keyboardMode(),
-              localKeyboardType(),
-              inputSource(),
-              Divider(),
-              viewMode(),
-              if ([kPeerPlatformWindows, kPeerPlatformMacOS, kPeerPlatformLinux]
-                  .contains(pi.platform))
-                showMyCursor(),
-              Divider(),
-              ...toolbarToggles(),
-              ...mouseSpeed(),
-              ...mobileActions(),
-            ]);
+        menuChildrenGetter: (_) => buildChildren());
   }
 
   mouseSpeed() {
@@ -3299,12 +3615,14 @@ class _ChatMenu extends StatefulWidget {
   final FFI ffi;
   final VoidCallback? onMenuOpened;
   final VoidCallback? onMenuClosed;
+  final bool asSubmenuItem;
   _ChatMenu({
     Key? key,
     required this.id,
     required this.ffi,
     this.onMenuOpened,
     this.onMenuClosed,
+    this.asSubmenuItem = false,
   }) : super(key: key);
 
   @override
@@ -3317,8 +3635,26 @@ class _ChatMenuState extends State<_ChatMenu> {
 
   @override
   Widget build(BuildContext context) {
-    if (isWeb ||
-        bind.mainGetBuildinOption(key: kOptionHideToolbarVoiceCall) == 'Y') {
+    final hideVoiceCall = isWeb ||
+        bind.mainGetBuildinOption(key: kOptionHideToolbarVoiceCall) == 'Y';
+    if (widget.asSubmenuItem) {
+      if (hideVoiceCall) {
+        return MenuButton(
+          leadingIcon:
+              const Icon(Icons.chat_bubble_outline_rounded, size: 16),
+          child: Text(translate('Text chat')),
+          ffi: widget.ffi,
+          onPressed: _textChatOnPressed,
+        );
+      }
+      return _SubmenuButton(
+        ffi: widget.ffi,
+        leadingIcon: const Icon(Icons.chat_bubble_outline_rounded, size: 16),
+        child: Text(translate('Chat')),
+        menuChildren: [textChat(), voiceCall()],
+      );
+    }
+    if (hideVoiceCall) {
       return buildTextChatButton();
     } else {
       return _IconSubmenuButton(
@@ -3354,9 +3690,11 @@ class _ChatMenuState extends State<_ChatMenu> {
 
   _textChatOnPressed() {
     RenderBox? renderBox =
-        chatButtonKey.currentContext?.findRenderObject() as RenderBox?;
+        (chatButtonKey.currentContext?.findRenderObject() ??
+                (mounted ? context.findRenderObject() : null))
+            as RenderBox?;
     Offset? initPos;
-    if (renderBox != null) {
+    if (renderBox != null && renderBox.attached) {
       final pos = renderBox.localToGlobal(Offset.zero);
       initPos = Offset(pos.dx, pos.dy + _ToolbarTheme.dividerHeight);
     }
@@ -3380,17 +3718,19 @@ class _VoiceCallMenu extends StatelessWidget {
   final FFI ffi;
   final VoidCallback? onMenuOpened;
   final VoidCallback? onMenuClosed;
+  final bool asSubmenuItem;
   _VoiceCallMenu({
     Key? key,
     required this.id,
     required this.ffi,
     this.onMenuOpened,
     this.onMenuClosed,
+    this.asSubmenuItem = false,
   }) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
-    menuChildrenGetter(_IconSubmenuButtonState state) {
+    List<Widget> buildVoiceCallChildren() {
       final audioInput = AudioInput(
         builder: (devices, currentDevice, setDevice) {
           return Column(
@@ -3431,8 +3771,26 @@ class _VoiceCallMenu extends StatelessWidget {
       () {
         switch (ffi.chatModel.voiceCallStatus.value) {
           case VoiceCallStatus.waitingForResponse:
+            if (asSubmenuItem) {
+              return MenuButton(
+                leadingIcon: const Icon(Icons.call_end_outlined,
+                    size: 16, color: Colors.redAccent),
+                child: Text('${translate('Voice call')} (${translate('Waiting')})'),
+                onPressed: () =>
+                    bind.sessionCloseVoiceCall(sessionId: ffi.sessionId),
+                ffi: ffi,
+              );
+            }
             return buildCallWaiting(context);
           case VoiceCallStatus.connected:
+            if (asSubmenuItem) {
+              return _SubmenuButton(
+                ffi: ffi,
+                leadingIcon: const Icon(Icons.call_outlined, size: 16),
+                child: Text(translate('Voice call')),
+                menuChildren: buildVoiceCallChildren(),
+              );
+            }
             return _IconSubmenuButton(
               tooltip: 'Voice call',
               svg: 'assets/voice_call.svg',
@@ -3440,11 +3798,11 @@ class _VoiceCallMenu extends StatelessWidget {
               hoverColor: _ToolbarTheme.hoverBlueColor,
               onMenuOpened: onMenuOpened,
               onMenuClosed: onMenuClosed,
-              menuChildrenGetter: menuChildrenGetter,
+              menuChildrenGetter: (_) => buildVoiceCallChildren(),
               ffi: ffi,
             );
           default:
-            return Offstage();
+            return asSubmenuItem ? const SizedBox.shrink() : Offstage();
         }
       },
     );
@@ -3462,17 +3820,38 @@ class _VoiceCallMenu extends StatelessWidget {
 }
 
 class _RecordMenu extends StatelessWidget {
-  const _RecordMenu({Key? key}) : super(key: key);
+  final bool asMenuItem;
+  final FFI? ffi;
+  const _RecordMenu({Key? key, this.asMenuItem = false, this.ffi})
+      : super(key: key);
 
   @override
   Widget build(BuildContext context) {
-    var ffi = Provider.of<FfiModel>(context);
+    var ffiModel = Provider.of<FfiModel>(context);
     var recordingModel = Provider.of<RecordingModel>(context);
     final hideRecordingButton =
         bind.mainGetLocalOption(key: kOptionHideRecordingButton) == 'Y';
     final visible = !hideRecordingButton &&
-        (recordingModel.start || ffi.permissions['recording'] != false);
-    if (!visible) return Offstage();
+        (recordingModel.start || ffiModel.permissions['recording'] != false);
+    if (!visible) {
+      return asMenuItem ? const SizedBox.shrink() : Offstage();
+    }
+    if (asMenuItem) {
+      return MenuButton(
+        leadingIcon: Icon(
+          recordingModel.start
+              ? Icons.stop_circle_outlined
+              : Icons.fiber_manual_record_outlined,
+          size: 16,
+          color: recordingModel.start ? Colors.redAccent : null,
+        ),
+        child: Text(translate(recordingModel.start
+            ? 'Stop session recording'
+            : 'Start session recording')),
+        onPressed: () => recordingModel.toggle(),
+        ffi: ffi,
+      );
+    }
     return _IconMenuButton(
       assetName: 'assets/rec.svg',
       tooltip: recordingModel.start
@@ -3598,6 +3977,7 @@ class _FullscreenPositionMenu extends StatelessWidget {
   final FullscreenTopBarController controller;
   final ValueChanged<FullscreenBarPosition> onSelectPosition;
   final ValueChanged<bool> onToggleHotspotVisible;
+  final bool asSubmenuItem;
 
   const _FullscreenPositionMenu({
     Key? key,
@@ -3605,56 +3985,240 @@ class _FullscreenPositionMenu extends StatelessWidget {
     required this.controller,
     required this.onSelectPosition,
     required this.onToggleHotspotVisible,
+    this.asSubmenuItem = false,
   }) : super(key: key);
+
+  List<Widget> _buildMenuChildren() {
+    return [
+      RdoMenuButton<FullscreenBarPosition>(
+        value: FullscreenBarPosition.topCenter,
+        groupValue: controller.position,
+        onChanged: (v) {
+          if (v != null) onSelectPosition(v);
+        },
+        ffi: ffi,
+        child: Text(translate('Top Center')),
+      ),
+      RdoMenuButton<FullscreenBarPosition>(
+        value: FullscreenBarPosition.topFull,
+        groupValue: controller.position,
+        onChanged: (v) {
+          if (v != null) onSelectPosition(v);
+        },
+        ffi: ffi,
+        child: Text(translate('Top Full')),
+      ),
+      RdoMenuButton<FullscreenBarPosition>(
+        value: FullscreenBarPosition.leftDock,
+        groupValue: controller.position,
+        onChanged: (v) {
+          if (v != null) onSelectPosition(v);
+        },
+        ffi: ffi,
+        child: Text(translate('Left Dock')),
+      ),
+      const Divider(),
+      CkbMenuButton(
+        value: controller.hotspotVisible,
+        onChanged: (v) {
+          if (v != null) onToggleHotspotVisible(v);
+        },
+        ffi: ffi,
+        child: Text(translate('Show edge indicator')),
+      ),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
-    return _IconSubmenuButton(
-      tooltip: 'Toolbar Position',
-      icon: const Icon(Icons.view_quilt_outlined, color: Colors.white, size: 18),
-      color: _ToolbarTheme.inactiveColor,
-      hoverColor: _ToolbarTheme.hoverInactiveColor,
-      ffi: ffi,
-      onMenuOpened: controller.beginMenuInteraction,
-      onMenuClosed: controller.endMenuInteraction,
-      menuChildrenGetter: (_) => [
-        RdoMenuButton<FullscreenBarPosition>(
-          value: FullscreenBarPosition.topCenter,
-          groupValue: controller.position,
-          onChanged: (v) {
-            if (v != null) onSelectPosition(v);
-          },
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, _) {
+        if (asSubmenuItem) {
+          return _SubmenuButton(
+            ffi: ffi,
+            leadingIcon: const Icon(Icons.view_quilt_outlined, size: 16),
+            child: Text(translate('Toolbar Position')),
+            menuChildren: _buildMenuChildren(),
+          );
+        }
+        return _IconSubmenuButton(
+          tooltip: 'Toolbar Position',
+          icon: const Icon(Icons.view_quilt_outlined,
+              color: Colors.white, size: 18),
+          color: _ToolbarTheme.inactiveColor,
+          hoverColor: _ToolbarTheme.hoverInactiveColor,
           ffi: ffi,
-          child: Text(translate('Top Center')),
-        ),
-        RdoMenuButton<FullscreenBarPosition>(
-          value: FullscreenBarPosition.topFull,
-          groupValue: controller.position,
-          onChanged: (v) {
-            if (v != null) onSelectPosition(v);
-          },
-          ffi: ffi,
-          child: Text(translate('Top Full')),
-        ),
-        RdoMenuButton<FullscreenBarPosition>(
-          value: FullscreenBarPosition.leftDock,
-          groupValue: controller.position,
-          onChanged: (v) {
-            if (v != null) onSelectPosition(v);
-          },
-          ffi: ffi,
-          child: Text(translate('Left Dock')),
-        ),
-        const Divider(),
-        CkbMenuButton(
-          value: controller.hotspotVisible,
-          onChanged: (v) {
-            if (v != null) onToggleHotspotVisible(v);
-          },
-          ffi: ffi,
-          child: Text(translate('Show edge indicator')),
-        ),
+          onMenuOpened: controller.beginMenuInteraction,
+          onMenuClosed: controller.endMenuInteraction,
+          menuChildrenGetter: (_) => _buildMenuChildren(),
+        );
+      },
+    );
+  }
+}
+
+class RemoteMoreActionsButton extends StatelessWidget {
+  final String id;
+  final FFI ffi;
+  final ToolbarState state;
+  final ValueChanged<bool>? setFullscreen;
+  final FullscreenTopBarController? fullscreenController;
+  final ValueChanged<FullscreenBarPosition>? onSelectFullscreenPosition;
+  final ValueChanged<bool>? onToggleFullscreenHotspotVisible;
+  final VoidCallback? onMenuOpened;
+  final VoidCallback? onMenuClosed;
+
+  const RemoteMoreActionsButton({
+    Key? key,
+    required this.id,
+    required this.ffi,
+    required this.state,
+    this.setFullscreen,
+    this.fullscreenController,
+    this.onSelectFullscreenPosition,
+    this.onToggleFullscreenHotspotVisible,
+    this.onMenuOpened,
+    this.onMenuClosed,
+  }) : super(key: key);
+
+  Future<void> _closeSession() async {
+    if (await showConnEndAuditDialogCloseCanceled(ffi: ffi)) {
+      return;
+    }
+    closeConnection(id: id);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final fgColor =
+        isLight ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+    final hoverBg = isLight
+        ? Colors.black.withOpacity(0.06)
+        : Colors.white.withOpacity(0.10);
+    final fsSetter = setFullscreen ?? (v) => stateGlobal.setFullscreen(v);
+    final fsController = fullscreenController;
+
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider<FfiModel>.value(value: ffi.ffiModel),
+        ChangeNotifierProvider<RecordingModel>.value(value: ffi.recordingModel),
       ],
+      child: Theme(
+        data: _toolbarMenuThemeData(context),
+        child: MenuAnchor(
+          onOpen: onMenuOpened,
+          onClose: onMenuClosed,
+          style: _ToolbarTheme.defaultMenuStyle(context),
+          menuChildren: [
+            _ControlMenu(
+              id: id,
+              ffi: ffi,
+              state: state,
+              asSubmenuItem: true,
+            ),
+            if (bind.mainGetBuildinOption(
+                    key: kOptionHideToolbarDisplaySettings) !=
+                'Y')
+              _DisplayMenu(
+                id: id,
+                ffi: ffi,
+                state: state,
+                setFullscreen: fsSetter,
+                asSubmenuItem: true,
+              ),
+            if (ffi.connType == ConnType.defaultConn &&
+                bind.mainGetBuildinOption(
+                        key: kOptionHideToolbarKeyboardSettings) !=
+                    'Y')
+              _KeyboardMenu(
+                id: id,
+                ffi: ffi,
+                asSubmenuItem: true,
+              ),
+            _ChatMenu(
+              id: id,
+              ffi: ffi,
+              asSubmenuItem: true,
+            ),
+            if (!isWeb)
+              _VoiceCallMenu(
+                id: id,
+                ffi: ffi,
+                asSubmenuItem: true,
+              ),
+            if (!isWeb)
+              _RecordMenu(
+                asMenuItem: true,
+                ffi: ffi,
+              ),
+            if (!isWebDesktop)
+              _MobileActionMenu(
+                ffi: ffi,
+                asMenuItem: true,
+              ),
+            if (fsController != null &&
+                onSelectFullscreenPosition != null &&
+                onToggleFullscreenHotspotVisible != null)
+              _FullscreenPositionMenu(
+                ffi: ffi,
+                controller: fsController,
+                onSelectPosition: onSelectFullscreenPosition!,
+                onToggleHotspotVisible: onToggleFullscreenHotspotVisible!,
+                asSubmenuItem: true,
+              ),
+            const Divider(),
+            MenuButton(
+              leadingIcon: const Icon(
+                Icons.close_rounded,
+                size: 16,
+                color: Colors.redAccent,
+              ),
+              child: Text(
+                translate('Close'),
+                style: const TextStyle(color: Colors.redAccent),
+              ),
+              onPressed: _closeSession,
+              ffi: ffi,
+            ),
+          ]
+              .map((e) => _buildPointerTrackWidget(e, ffi))
+              .toList(),
+          builder: (context, controller, child) {
+            return Tooltip(
+              message: translate('More'),
+              waitDuration: const Duration(milliseconds: 500),
+              child: Material(
+                color: controller.isOpen ? hoverBg : Colors.transparent,
+                borderRadius: BorderRadius.circular(7),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(7),
+                  hoverColor: hoverBg,
+                  onTap: () {
+                    if (controller.isOpen) {
+                      controller.close();
+                    } else {
+                      controller.open();
+                    }
+                  },
+                  child: SizedBox(
+                    width: 28,
+                    height: 28,
+                    child: Center(
+                      child: Icon(
+                        Icons.more_horiz_rounded,
+                        size: 17,
+                        color: fgColor,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
     );
   }
 }
@@ -3747,11 +4311,13 @@ class _IconSubmenuButtonState extends State<_IconSubmenuButton> {
 class _SubmenuButton extends StatelessWidget {
   final List<Widget> menuChildren;
   final Widget? child;
+  final Widget? leadingIcon;
   final FFI ffi;
   const _SubmenuButton({
     Key? key,
     required this.menuChildren,
     required this.child,
+    this.leadingIcon,
     required this.ffi,
   }) : super(key: key);
 
@@ -3759,6 +4325,7 @@ class _SubmenuButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return SubmenuButton(
       key: key,
+      leadingIcon: leadingIcon,
       child: child,
       menuChildren:
           menuChildren.map((e) => _buildPointerTrackWidget(e, ffi)).toList(),
@@ -3769,12 +4336,14 @@ class _SubmenuButton extends StatelessWidget {
 
 class MenuButton extends StatelessWidget {
   final VoidCallback? onPressed;
+  final Widget? leadingIcon;
   final Widget? trailingIcon;
   final Widget? child;
   final FFI? ffi;
   MenuButton(
       {Key? key,
       this.onPressed,
+      this.leadingIcon,
       this.trailingIcon,
       required this.child,
       this.ffi})
@@ -3784,6 +4353,7 @@ class MenuButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return MenuItemButton(
         key: key,
+        leadingIcon: leadingIcon,
         onPressed: onPressed != null
             ? () {
                 if (ffi != null) {

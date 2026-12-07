@@ -31,7 +31,7 @@ class RemoteDisplayTabStrip extends StatefulWidget {
     this.allowDisplaySwitch = true,
     this.direction = Axis.horizontal,
     this.allowTearOff = true,
-    this.roundedBottom = false,
+    this.roundedBottom = true,
     this.height = 28.0,
     this.onDraggingChanged,
     this.onMenuOpened,
@@ -142,7 +142,7 @@ class _RemoteDisplayTabStripState extends State<RemoteDisplayTabStrip> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.open_in_new, size: 15),
+                const Icon(Icons.open_in_new_rounded, size: 15),
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(
@@ -201,10 +201,10 @@ class _RemoteDisplayTabStripState extends State<RemoteDisplayTabStrip> {
         physics: const ClampingScrollPhysics(),
         child: Row(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.end,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             for (int i = 0; i < indices.length; i++) ...[
-              if (i > 0) const SizedBox(width: 2),
+              if (i > 0) const SizedBox(width: 4),
               _buildHorizontalTab(context, indices[i]),
             ],
           ],
@@ -222,10 +222,10 @@ class _RemoteDisplayTabStripState extends State<RemoteDisplayTabStrip> {
     final isAll = index == kDisplayTabAllValue;
     final tr = widget.translator;
 
-    final accentColor = theme.colorScheme.secondary;
+    const selectedBadgeColor = Color(0xFF2563EB);
     final selectedBg = isLight
         ? Colors.white
-        : Color.alphaBlend(Colors.white.withOpacity(0.11), theme.cardColor);
+        : Color.alphaBlend(Colors.white.withOpacity(0.12), theme.cardColor);
     final unselectedHoverBg = isLight
         ? const Color(0xFFE2E8F0).withOpacity(0.85)
         : Colors.white.withOpacity(0.08);
@@ -236,22 +236,22 @@ class _RemoteDisplayTabStripState extends State<RemoteDisplayTabStrip> {
     final textColor = isSelected
         ? (isLight ? const Color(0xFF0F172A) : Colors.white)
         : (isLight
-            ? const Color(0xFF334155)
+            ? const Color(0xFF475569)
             : theme.colorScheme.onSurface.withOpacity(0.78));
 
     final borderColor = isSelected
-        ? (isLight ? const Color(0xFFCBD5E1) : Colors.white.withOpacity(0.18))
+        ? (isLight ? const Color(0xFFCBD5E1) : Colors.white.withOpacity(0.16))
         : Colors.transparent;
 
     final badgeBg = isSelected
-        ? accentColor
+        ? selectedBadgeColor
         : (isLight
-            ? const Color(0xFFE2E8F0)
+            ? const Color(0xFFDDE3EC)
             : Colors.white.withOpacity(0.14));
     final badgeTextColor = isSelected
         ? Colors.white
         : (isLight
-            ? const Color(0xFF1E293B)
+            ? const Color(0xFF475569)
             : theme.colorScheme.onSurface.withOpacity(0.9));
 
     final borderRadius = widget.roundedBottom
@@ -263,113 +263,101 @@ class _RemoteDisplayTabStripState extends State<RemoteDisplayTabStrip> {
 
     final canDetach = !isAll && widget.onDetachDisplay != null;
     final canTearOff = canDetach && widget.allowTearOff;
-    final showDetachButton = canDetach && (isSelected || isHovered);
+    final showDetachButton = canDetach && isHovered;
 
     Widget tabBody = Container(
       height: widget.height,
+      padding: EdgeInsets.only(
+        left: 9,
+        right: canDetach ? 5 : 9,
+      ),
       decoration: BoxDecoration(
         color: isDragging ? bgColor.withOpacity(0.65) : bgColor,
         borderRadius: borderRadius,
         border: Border.all(color: borderColor, width: 1),
+        boxShadow: isSelected
+            ? [
+                BoxShadow(
+                  color: Colors.black.withOpacity(isLight ? 0.06 : 0.24),
+                  blurRadius: 3,
+                  offset: const Offset(0, 1),
+                ),
+              ]
+            : null,
       ),
-      child: ClipRRect(
-        borderRadius: borderRadius,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            if (isSelected)
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                height: 2,
-                child: ColoredBox(color: accentColor),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          if (isAll)
+            Icon(
+              Icons.grid_view_rounded,
+              size: 13,
+              color: isSelected ? selectedBadgeColor : textColor,
+            )
+          else
+            Container(
+              height: 16,
+              constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 3),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: badgeBg,
+                borderRadius: BorderRadius.circular(5),
               ),
-            Padding(
-              padding: EdgeInsets.only(
-                left: 8,
-                right: canDetach ? 4 : 9,
-                top: isSelected ? 1 : 0,
+              child: Text(
+                '${index + 1}',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  height: 1.0,
+                  fontWeight: FontWeight.w700,
+                  color: badgeTextColor,
+                ),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  if (isAll)
-                    Icon(
-                      Icons.grid_view_rounded,
-                      size: 13,
-                      color: isSelected ? accentColor : textColor,
-                    )
-                  else
-                    Container(
-                      constraints:
-                          const BoxConstraints(minWidth: 16, minHeight: 16),
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: badgeBg,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        '${index + 1}',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          height: 1.1,
-                          fontWeight: FontWeight.w700,
-                          color: badgeTextColor,
+            ),
+          const SizedBox(width: 6),
+          Text(
+            labelText,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11.5,
+              height: 1.1,
+              fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+              color: textColor,
+            ),
+          ),
+          if (canDetach) ...[
+            const SizedBox(width: 3),
+            SizedBox(
+              width: 16,
+              height: 18,
+              child: IgnorePointer(
+                ignoring: !showDetachButton,
+                child: AnimatedOpacity(
+                  opacity: showDetachButton ? 0.7 : 0.0,
+                  duration: const Duration(milliseconds: 120),
+                  child: Tooltip(
+                    message:
+                        showDetachButton ? tr('Open in new window') : '',
+                    waitDuration: const Duration(milliseconds: 500),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => widget.onDetachDisplay?.call(index),
+                      child: Center(
+                        child: Icon(
+                          Icons.open_in_new_rounded,
+                          size: 12,
+                          color: textColor,
                         ),
                       ),
-                    ),
-                  const SizedBox(width: 5),
-                  Text(
-                    labelText,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      height: 1.1,
-                      fontWeight:
-                          isSelected ? FontWeight.w600 : FontWeight.w500,
-                      color: textColor,
                     ),
                   ),
-                  if (canDetach) ...[
-                    const SizedBox(width: 2),
-                    SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: IgnorePointer(
-                        ignoring: !showDetachButton,
-                        child: AnimatedOpacity(
-                          opacity: showDetachButton ? 0.85 : 0.0,
-                          duration: const Duration(milliseconds: 120),
-                          child: Tooltip(
-                            message: showDetachButton
-                                ? tr('Open in new window')
-                                : '',
-                            waitDuration: const Duration(milliseconds: 500),
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () => widget.onDetachDisplay?.call(index),
-                              child: Center(
-                                child: Icon(
-                                  Icons.open_in_new,
-                                  size: 14,
-                                  color: textColor,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
+                ),
               ),
             ),
           ],
-        ),
+        ],
       ),
     );
 
@@ -521,7 +509,7 @@ class _RemoteDisplayTabStripState extends State<RemoteDisplayTabStrip> {
                       color: isSelected ? accentColor : textColor,
                     ),
                   ),
-                if (canDetach && (isHovered || isSelected))
+                if (canDetach && isHovered)
                   Positioned(
                     right: 1,
                     top: 1,
@@ -529,9 +517,9 @@ class _RemoteDisplayTabStripState extends State<RemoteDisplayTabStrip> {
                       behavior: HitTestBehavior.opaque,
                       onTap: () => widget.onDetachDisplay?.call(index),
                       child: Icon(
-                        Icons.open_in_new,
+                        Icons.open_in_new_rounded,
                         size: 10,
-                        color: textColor.withOpacity(0.8),
+                        color: textColor.withOpacity(0.75),
                       ),
                     ),
                   ),

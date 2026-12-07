@@ -26,6 +26,13 @@ const double _kIconSize = 18;
 const double _kDividerIndent = 10;
 const double _kActionIconSize = 12;
 
+TabbarTheme _tabbarTheme(BuildContext context) {
+  return Theme.of(context).extension<TabbarTheme>() ??
+      (Theme.of(context).brightness == Brightness.light
+          ? TabbarTheme.light
+          : TabbarTheme.dark);
+}
+
 class TabInfo {
   final String key; // Notice: cm use client_id.toString() as key
   final String label;
@@ -253,6 +260,8 @@ class DesktopTab extends StatefulWidget {
   final Color? selectedTabBackgroundColor;
   final Color? unSelectedTabBackgroundColor;
   final Color? selectedBorderColor;
+  final double barHeight;
+  final bool modernStyle;
 
   final DesktopTabController controller;
 
@@ -279,6 +288,8 @@ class DesktopTab extends StatefulWidget {
     this.selectedTabBackgroundColor,
     this.unSelectedTabBackgroundColor,
     this.selectedBorderColor,
+    this.barHeight = kDesktopRemoteTabBarHeight,
+    this.modernStyle = false,
   }) : super(key: key);
 
   static RxString tablabelGetter(String peerId) {
@@ -296,6 +307,7 @@ class DesktopTab extends StatefulWidget {
 class _DesktopTabState extends State<DesktopTab>
     with MultiWindowListener, WindowListener {
   Timer? _macOSCheckRestoreTimer;
+  Timer? _maximizedCheckTimer;
   int _macOSCheckRestoreCounter = 0;
 
   bool get showLogo => widget.showLogo;
@@ -317,6 +329,8 @@ class _DesktopTabState extends State<DesktopTab>
   Color? get unSelectedTabBackgroundColor =>
       widget.unSelectedTabBackgroundColor;
   Color? get selectedBorderColor => widget.selectedBorderColor;
+  double get barHeight => widget.barHeight;
+  bool get modernStyle => widget.modernStyle;
   DesktopTabController get controller => widget.controller;
   RxList<String> get invisibleTabKeys => widget.invisibleTabKeys;
   Debouncer get _scrollDebounce => widget._scrollDebounce;
@@ -336,27 +350,43 @@ class _DesktopTabState extends State<DesktopTab>
     return RxString(getDesktopTabLabel(peerId, alias));
   }
 
+  void _syncTabBarHeight() {
+    if (tabType == DesktopTabType.remoteScreen) {
+      stateGlobal.setTabBarHeight(barHeight);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _syncTabBarHeight();
     DesktopMultiWindow.addListener(this);
     windowManager.addListener(this);
 
-    Future.delayed(Duration(milliseconds: 500), () {
+    _maximizedCheckTimer = Timer(const Duration(milliseconds: 500), () {
+      if (!mounted) return;
       if (isMainWindow) {
         windowManager.isMaximized().then((maximized) {
+          if (!mounted) return;
           if (stateGlobal.isMaximized.value != maximized) {
-            WidgetsBinding.instance.addPostFrameCallback(
-                (_) => setState(() => stateGlobal.setMaximized(maximized)));
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                setState(() => stateGlobal.setMaximized(maximized));
+              }
+            });
           }
         });
-      } else {
+      } else if (kWindowId != null) {
         final wc = WindowController.fromWindowId(kWindowId!);
         wc.isMaximized().then((maximized) {
           debugPrint("isMaximized $maximized");
+          if (!mounted) return;
           if (stateGlobal.isMaximized.value != maximized) {
-            WidgetsBinding.instance.addPostFrameCallback(
-                (_) => setState(() => stateGlobal.setMaximized(maximized)));
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                setState(() => stateGlobal.setMaximized(maximized));
+              }
+            });
           }
         });
       }
@@ -364,10 +394,19 @@ class _DesktopTabState extends State<DesktopTab>
   }
 
   @override
+  void didUpdateWidget(covariant DesktopTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.barHeight != widget.barHeight) {
+      _syncTabBarHeight();
+    }
+  }
+
+  @override
   void dispose() {
     DesktopMultiWindow.removeListener(this);
     windowManager.removeListener(this);
     _macOSCheckRestoreTimer?.cancel();
+    _maximizedCheckTimer?.cancel();
     super.dispose();
   }
 
@@ -526,18 +565,37 @@ class _DesktopTabState extends State<DesktopTab>
 
   @override
   Widget build(BuildContext context) {
+    final isLight = Theme.of(context).brightness == Brightness.light;
     return Column(children: [
       Obx(() {
         if (stateGlobal.showTabBar.isTrue &&
             !(kUseCompatibleUiMode && isHideSingleItem())) {
+          if (modernStyle) {
+            return Container(
+              height: barHeight,
+              decoration: BoxDecoration(
+                color: isLight
+                    ? const Color(0xFFEAECEF)
+                    : const Color(0xFF1B1E24),
+                border: Border(
+                  bottom: BorderSide(
+                    color: isLight
+                        ? const Color(0xFFD5D9E0)
+                        : const Color(0xFF2D333F),
+                    width: 1,
+                  ),
+                ),
+              ),
+              child: _buildBar(),
+            );
+          }
           final showBottomDivider = _showTabBarBottomDivider(tabType);
           return SizedBox(
-            height: _kTabBarHeight,
+            height: barHeight,
             child: Column(
               children: [
                 SizedBox(
-                  height:
-                      showBottomDivider ? _kTabBarHeight - 1 : _kTabBarHeight,
+                  height: showBottomDivider ? barHeight - 1 : barHeight,
                   child: _buildBar(),
                 ),
                 if (showBottomDivider)
@@ -700,6 +758,8 @@ class _DesktopTabState extends State<DesktopTab>
         selectedTabBackgroundColor: selectedTabBackgroundColor,
         unSelectedTabBackgroundColor: unSelectedTabBackgroundColor,
         selectedBorderColor: selectedBorderColor,
+        barHeight: barHeight,
+        modernStyle: modernStyle,
       ),
     );
   }
@@ -708,12 +768,14 @@ class _DesktopTabState extends State<DesktopTab>
     final isIncomingHomePage = bind.isIncomingOnly() && isInHomePage();
     final middleWidget = middle;
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Expanded(
           child: middleWidget == null
               ? _buildTitleDragArea(
                   isIncomingHomePage: isIncomingHomePage,
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       _buildTabBarLeading(),
                       Expanded(child: _buildConnectionTabList()),
@@ -734,6 +796,7 @@ class _DesktopTabState extends State<DesktopTab>
                           child: const SizedBox.expand(),
                         ),
                         Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             _buildTabBarLeading(),
                             Flexible(
@@ -768,7 +831,9 @@ class _DesktopTabState extends State<DesktopTab>
           showClose: showClose,
           onClose: onWindowCloseButton,
           labelGetter: labelGetter,
-        ).paddingOnly(left: 10)
+          barHeight: barHeight,
+          modernStyle: modernStyle,
+        ).paddingOnly(left: modernStyle ? 6 : 10, right: modernStyle ? 6 : 0)
       ],
     );
   }
@@ -787,6 +852,8 @@ class WindowActionPanel extends StatefulWidget {
 
   final RxList<String> invisibleTabKeys;
   final LabelGetter? labelGetter;
+  final double barHeight;
+  final bool modernStyle;
 
   const WindowActionPanel(
       {Key? key,
@@ -799,7 +866,9 @@ class WindowActionPanel extends StatefulWidget {
       this.showMaximize = true,
       this.showClose = true,
       this.onClose,
-      this.labelGetter})
+      this.labelGetter,
+      this.barHeight = kDesktopRemoteTabBarHeight,
+      this.modernStyle = false})
       : super(key: key);
 
   @override
@@ -827,15 +896,29 @@ class WindowActionPanelState extends State<WindowActionPanel> {
 
   @override
   Widget build(BuildContext context) {
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final modernBoxSize = widget.modernStyle ? 28.0 : _kTabBarHeight - 1;
+    final modernRadius = widget.modernStyle ? 7.0 : 0.0;
+    final modernHoverBg = widget.modernStyle
+        ? (isLight
+            ? Colors.black.withOpacity(0.06)
+            : Colors.white.withOpacity(0.10))
+        : null;
+    final modernIconColor = widget.modernStyle
+        ? (isLight ? const Color(0xFF334155) : const Color(0xFFE2E8F0))
+        : null;
     return Row(
       mainAxisAlignment: MainAxisAlignment.end,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Obx(() {
           if (showTabDowndown() && existingInvisibleTab().isNotEmpty) {
             return _TabDropDownButton(
-                controller: widget.tabController,
-                labelGetter: widget.labelGetter,
-                tabkeys: existingInvisibleTab());
+              controller: widget.tabController,
+              labelGetter: widget.labelGetter,
+              tabkeys: existingInvisibleTab(),
+              modernStyle: widget.modernStyle,
+            );
           } else {
             return Offstage();
           }
@@ -848,6 +931,10 @@ class WindowActionPanelState extends State<WindowActionPanel> {
                 ActionIcon(
                   message: 'Minimize',
                   icon: IconFont.min,
+                  boxSize: modernBoxSize,
+                  borderRadius: modernRadius,
+                  hoverBackgroundColor: modernHoverBg,
+                  iconColor: modernIconColor,
                   onTap: () {
                     if (widget.isMainWindow) {
                       windowManager.minimize();
@@ -865,6 +952,10 @@ class WindowActionPanelState extends State<WindowActionPanel> {
                       icon: stateGlobal.isMaximized.isTrue
                           ? IconFont.restore
                           : IconFont.max,
+                      boxSize: modernBoxSize,
+                      borderRadius: modernRadius,
+                      hoverBackgroundColor: modernHoverBg,
+                      iconColor: modernIconColor,
                       onTap: bind.isIncomingOnly() && isInHomePage()
                           ? null
                           : _toggleMaximize,
@@ -874,6 +965,9 @@ class WindowActionPanelState extends State<WindowActionPanel> {
                 ActionIcon(
                   message: 'Close',
                   icon: IconFont.close,
+                  boxSize: modernBoxSize,
+                  borderRadius: modernRadius,
+                  iconColor: modernIconColor,
                   onTap: () async {
                     final res = await widget.onClose?.call() ?? true;
                     if (res) {
@@ -1003,6 +1097,8 @@ class _ListView extends StatelessWidget {
   final Color? selectedTabBackgroundColor;
   final Color? selectedBorderColor;
   final Color? unSelectedTabBackgroundColor;
+  final double barHeight;
+  final bool modernStyle;
 
   Rx<DesktopTabState> get state => controller.state;
 
@@ -1016,6 +1112,8 @@ class _ListView extends StatelessWidget {
     this.selectedTabBackgroundColor,
     this.unSelectedTabBackgroundColor,
     this.selectedBorderColor,
+    this.barHeight = kDesktopRemoteTabBarHeight,
+    this.modernStyle = false,
   });
 
   /// Check whether to show ListView
@@ -1043,6 +1141,7 @@ class _ListView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tabbarTheme = _tabbarTheme(context);
     return Obx(() => ListView(
         controller: state.value.scrollController,
         scrollDirection: Axis.horizontal,
@@ -1084,9 +1183,11 @@ class _ListView extends StatelessWidget {
                     tabMenuBuilder: tabMenuBuilder,
                     maxLabelWidth: maxLabelWidth,
                     selectedTabBackgroundColor: selectedTabBackgroundColor ??
-                        MyTheme.tabbar(context).selectedTabBackgroundColor,
+                        tabbarTheme.selectedTabBackgroundColor,
                     unSelectedTabBackgroundColor: unSelectedTabBackgroundColor,
                     selectedBorderColor: selectedBorderColor,
+                    barHeight: barHeight,
+                    modernStyle: modernStyle,
                   ),
                 );
                 return GestureDetector(
@@ -1114,6 +1215,8 @@ class _Tab extends StatefulWidget {
   final Color? selectedTabBackgroundColor;
   final Color? unSelectedTabBackgroundColor;
   final Color? selectedBorderColor;
+  final double barHeight;
+  final bool modernStyle;
 
   const _Tab({
     Key? key,
@@ -1133,6 +1236,8 @@ class _Tab extends StatefulWidget {
     this.selectedTabBackgroundColor,
     this.unSelectedTabBackgroundColor,
     this.selectedBorderColor,
+    this.barHeight = kDesktopRemoteTabBarHeight,
+    this.modernStyle = false,
   }) : super(key: key);
 
   @override
@@ -1146,16 +1251,35 @@ class _TabState extends State<_Tab> with RestorationMixin {
     bool showIcon =
         widget.selectedIcon != null && widget.unselectedIcon != null;
     bool isSelected = widget.index == widget.selected;
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final tabbarTheme = _tabbarTheme(context);
+    final iconSize = widget.modernStyle ? 15.0 : _kIconSize;
+
+    final iconColor = widget.modernStyle
+        ? (isSelected
+            ? const Color(0xFF2563EB)
+            : (isLight
+                ? const Color(0xFF64748B)
+                : Colors.white.withOpacity(0.72)))
+        : (isSelected
+            ? tabbarTheme.selectedTabIconColor
+            : tabbarTheme.unSelectedTabIconColor);
+
+    final textColor = widget.modernStyle
+        ? (isSelected
+            ? (isLight ? const Color(0xFF0F172A) : Colors.white)
+            : (isLight ? const Color(0xFF475569) : const Color(0xFFCBD5E1)))
+        : (isSelected
+            ? tabbarTheme.selectedTextColor
+            : tabbarTheme.unSelectedTextColor);
 
     final icon = Offstage(
         offstage: !showIcon,
         child: Icon(
           isSelected ? widget.selectedIcon : widget.unselectedIcon,
-          size: _kIconSize,
-          color: isSelected
-              ? MyTheme.tabbar(context).selectedTabIconColor
-              : MyTheme.tabbar(context).unSelectedTabIconColor,
-        ).paddingOnly(right: 5));
+          size: iconSize,
+          color: iconColor,
+        ).paddingOnly(right: widget.modernStyle ? 6 : 5));
     final labelWidget = Obx(() {
       return ConstrainedBox(
           constraints: BoxConstraints(maxWidth: widget.maxLabelWidth ?? 200),
@@ -1168,9 +1292,12 @@ class _TabState extends State<_Tab> with RestorationMixin {
                   : widget.label.value,
               textAlign: TextAlign.center,
               style: TextStyle(
-                  color: isSelected
-                      ? MyTheme.tabbar(context).selectedTextColor
-                      : MyTheme.tabbar(context).unSelectedTextColor),
+                fontSize: widget.modernStyle ? 12.0 : null,
+                fontWeight: widget.modernStyle
+                    ? (isSelected ? FontWeight.w600 : FontWeight.w500)
+                    : null,
+                color: textColor,
+              ),
               overflow: TextOverflow.ellipsis,
             ),
           ));
@@ -1190,7 +1317,7 @@ class _TabState extends State<_Tab> with RestorationMixin {
           widget.tabInfoKey,
           icon,
           labelWidget,
-          TabThemeConf(iconSize: _kIconSize),
+          TabThemeConf(iconSize: iconSize),
         );
       }
     }
@@ -1215,12 +1342,107 @@ class _TabState extends State<_Tab> with RestorationMixin {
     );
   }
 
+  Widget _buildModernTab(
+    BuildContext context,
+    bool isSelected,
+    bool showDivider,
+    RxBool hover,
+  ) {
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final selectedBg = isLight ? Colors.white : const Color(0xFF282D37);
+    final hoverBg = isLight
+        ? const Color(0xFFE2E8F0).withOpacity(0.85)
+        : Colors.white.withOpacity(0.08);
+    final selectedBorderColor =
+        isLight ? const Color(0xFFCBD5E1) : Colors.white.withOpacity(0.16);
+    final dividerColor =
+        isLight ? const Color(0xFFCBD5E1) : Colors.white.withOpacity(0.14);
+
+    return Obx(() {
+      final isHovered = hover.value;
+      final bgColor =
+          isSelected ? selectedBg : (isHovered ? hoverBg : Colors.transparent);
+      return MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) {
+          hover.value = true;
+          restoreHover.value = true;
+        },
+        onExit: (_) {
+          hover.value = false;
+          restoreHover.value = false;
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => widget.onTap(),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Container(
+                height: 28.0,
+                margin: const EdgeInsets.symmetric(horizontal: 2),
+                padding: EdgeInsets.only(
+                  left: 10,
+                  right: widget.closable ? 6 : 10,
+                ),
+                decoration: BoxDecoration(
+                  color: bgColor,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: isSelected ? selectedBorderColor : Colors.transparent,
+                    width: 1,
+                  ),
+                  boxShadow: isSelected
+                      ? [
+                          BoxShadow(
+                            color: Colors.black
+                                .withOpacity(isLight ? 0.06 : 0.22),
+                            blurRadius: 3,
+                            offset: const Offset(0, 1),
+                          ),
+                        ]
+                      : null,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    _buildTabContent(),
+                    if (widget.closable)
+                      _CloseButton(
+                        visible: isHovered,
+                        tabSelected: isSelected,
+                        modernStyle: true,
+                        onClose: () => widget.onClose(),
+                      ),
+                  ],
+                ),
+              ),
+              if (showDivider)
+                Container(
+                  width: 1,
+                  height: 14,
+                  margin: const EdgeInsets.symmetric(horizontal: 2),
+                  color: dividerColor,
+                ),
+            ],
+          ),
+        ),
+      );
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     bool isSelected = widget.index == widget.selected;
     bool showDivider =
         widget.index != widget.selected - 1 && widget.index != widget.selected;
     RxBool hover = restoreHover.value.obs;
+    if (widget.modernStyle) {
+      return _buildModernTab(context, isSelected, showDivider, hover);
+    }
+    final tabbarTheme = _tabbarTheme(context);
     return Ink(
       child: InkWell(
         onHover: (value) {
@@ -1248,8 +1470,8 @@ class _TabState extends State<_Tab> with RestorationMixin {
                   SizedBox(
                       // _kTabBarHeight also displays normally
                       height: _showTabBarBottomDivider(widget.tabType)
-                          ? _kTabBarHeight - 1
-                          : _kTabBarHeight,
+                          ? widget.barHeight - 1
+                          : widget.barHeight,
                       child: Row(
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
@@ -1266,7 +1488,7 @@ class _TabState extends State<_Tab> with RestorationMixin {
                       width: 1,
                       indent: _kDividerIndent,
                       endIndent: _kDividerIndent,
-                      color: MyTheme.tabbar(context).dividerColor,
+                      color: tabbarTheme.dividerColor,
                     ),
                   )
                 ],
@@ -1288,31 +1510,67 @@ class _TabState extends State<_Tab> with RestorationMixin {
 class _CloseButton extends StatelessWidget {
   final bool visible;
   final bool tabSelected;
+  final bool modernStyle;
   final Function onClose;
 
   const _CloseButton({
     Key? key,
     required this.visible,
     required this.tabSelected,
+    this.modernStyle = false,
     required this.onClose,
   }) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
+    final tabbarTheme = _tabbarTheme(context);
+    if (modernStyle) {
+      final isLight = Theme.of(context).brightness == Brightness.light;
+      return Padding(
+        padding: const EdgeInsets.only(left: 6),
+        child: SizedBox(
+          width: 18,
+          height: 18,
+          child: IgnorePointer(
+            ignoring: !visible,
+            child: AnimatedOpacity(
+              opacity: visible ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 120),
+              child: InkWell(
+                hoverColor: isLight
+                    ? Colors.black.withOpacity(0.08)
+                    : Colors.white.withOpacity(0.14),
+                customBorder: const CircleBorder(),
+                onTap: () => onClose(),
+                child: Icon(
+                  Icons.close_rounded,
+                  size: 13,
+                  color: tabSelected
+                      ? (isLight ? const Color(0xFF334155) : Colors.white)
+                      : (isLight
+                          ? const Color(0xFF64748B)
+                          : const Color(0xFFCBD5E1)),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return SizedBox(
             width: _kIconSize,
             child: () {
               if (visible) {
                 return InkWell(
-                  hoverColor: MyTheme.tabbar(context).closeHoverColor,
+                  hoverColor: tabbarTheme.closeHoverColor,
                   customBorder: const CircleBorder(),
                   onTap: () => onClose(),
                   child: Icon(
                     Icons.close,
                     size: _kIconSize,
                     color: tabSelected
-                        ? MyTheme.tabbar(context).selectedIconColor
-                        : MyTheme.tabbar(context).unSelectedIconColor,
+                        ? tabbarTheme.selectedIconColor
+                        : tabbarTheme.unSelectedIconColor,
                   ),
                 );
               } else {
@@ -1332,6 +1590,8 @@ class ActionIcon extends StatefulWidget {
   final double iconSize;
   final double boxSize;
   final Color? iconColor;
+  final double borderRadius;
+  final Color? hoverBackgroundColor;
 
   const ActionIcon(
       {Key? key,
@@ -1342,7 +1602,9 @@ class ActionIcon extends StatefulWidget {
       this.isClose = false,
       this.iconSize = _kActionIconSize,
       this.boxSize = _kTabBarHeight - 1,
-      this.iconColor})
+      this.iconColor,
+      this.borderRadius = 0.0,
+      this.hoverBackgroundColor})
       : super(key: key);
 
   @override
@@ -1354,13 +1616,16 @@ class _ActionIconState extends State<ActionIcon> {
 
   @override
   Widget build(BuildContext context) {
+    final tabbarTheme = _tabbarTheme(context);
     return Tooltip(
       message: widget.message != null ? translate(widget.message!) : "",
       waitDuration: const Duration(seconds: 1),
       child: InkWell(
-        hoverColor: widget.isClose
-            ? const Color.fromARGB(255, 196, 43, 28)
-            : MyTheme.tabbar(context).hoverColor,
+        borderRadius: BorderRadius.circular(widget.borderRadius),
+        hoverColor: widget.hoverBackgroundColor ??
+            (widget.isClose
+                ? const Color.fromARGB(255, 196, 43, 28)
+                : tabbarTheme.hoverColor),
         onHover: (value) => hover.value = value,
         onTap: widget.onTap,
         onTapDown: widget.onTapDown,
@@ -1378,8 +1643,7 @@ class _ActionIconState extends State<ActionIcon> {
                     widget.icon,
                     color: hover.value && widget.isClose
                         ? Colors.white
-                        : (widget.iconColor ??
-                            MyTheme.tabbar(context).unSelectedIconColor),
+                        : (widget.iconColor ?? tabbarTheme.unSelectedIconColor),
                     size: widget.iconSize,
                   ),
                 ),
@@ -1390,12 +1654,33 @@ class _ActionIconState extends State<ActionIcon> {
 }
 
 class AddButton extends StatelessWidget {
+  final bool modernStyle;
+
   const AddButton({
     Key? key,
+    this.modernStyle = false,
   }) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
+    if (modernStyle) {
+      final isLight = Theme.of(context).brightness == Brightness.light;
+      return ActionIcon(
+        message: 'New Connection',
+        icon: Icons.add_rounded,
+        iconSize: 17,
+        boxSize: 28,
+        borderRadius: 7,
+        iconColor:
+            isLight ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+        hoverBackgroundColor: isLight
+            ? Colors.black.withOpacity(0.06)
+            : Colors.white.withOpacity(0.10),
+        onTap: () => rustDeskWinManager.call(
+            WindowType.Main, kWindowMainWindowOnTop, ""),
+        isClose: false,
+      );
+    }
     return ActionIcon(
         message: 'New Connection',
         icon: IconFont.add,
@@ -1409,9 +1694,14 @@ class _TabDropDownButton extends StatefulWidget {
   final DesktopTabController controller;
   final List<String> tabkeys;
   final LabelGetter? labelGetter;
+  final bool modernStyle;
 
-  const _TabDropDownButton(
-      {required this.controller, required this.tabkeys, this.labelGetter});
+  const _TabDropDownButton({
+    required this.controller,
+    required this.tabkeys,
+    this.labelGetter,
+    this.modernStyle = false,
+  });
 
   @override
   State<_TabDropDownButton> createState() => _TabDropDownButtonState();
@@ -1422,11 +1712,23 @@ class _TabDropDownButtonState extends State<_TabDropDownButton> {
 
   @override
   Widget build(BuildContext context) {
+    final isLight = Theme.of(context).brightness == Brightness.light;
     List<String> sortedKeys = widget.controller.state.value.tabs
         .where((e) => widget.tabkeys.contains(e.key))
         .map((e) => e.key)
         .toList();
     return ActionIcon(
+      boxSize: widget.modernStyle ? 28 : _kTabBarHeight - 1,
+      borderRadius: widget.modernStyle ? 7 : 0,
+      iconSize: widget.modernStyle ? 18 : _kActionIconSize,
+      iconColor: widget.modernStyle
+          ? (isLight ? const Color(0xFF334155) : const Color(0xFFE2E8F0))
+          : null,
+      hoverBackgroundColor: widget.modernStyle
+          ? (isLight
+              ? Colors.black.withOpacity(0.06)
+              : Colors.white.withOpacity(0.10))
+          : null,
       onTapDown: (details) {
         final x = details.globalPosition.dx;
         final y = details.globalPosition.dy;
