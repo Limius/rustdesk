@@ -23,6 +23,8 @@ import '../../models/platform_model.dart';
 import '../../common/shared_state.dart';
 import './popup_menu.dart';
 import './kb_layout_type_chooser.dart';
+import './fullscreen_topbar_controller.dart';
+import './remote_display_tab_strip.dart';
 import 'package:flutter_hbb/utils/scale.dart';
 import 'package:flutter_hbb/common/widgets/custom_scale_base.dart';
 
@@ -482,6 +484,10 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
   bool _pendingDockingOptionSync = false;
   int _dockingOptionSyncSerial = 0;
   int _dragEpoch = 0;
+  late final FullscreenTopBarController _fullscreenController;
+  Worker? _fullscreenPinWorker;
+  Worker? _fullscreenRelativeMouseWorker;
+  Worker? _fullscreenStateWorker;
 
   int get windowId => stateGlobal.windowId;
 
@@ -659,6 +665,30 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         _isCursorOverImage = false;
       }
     });
+
+    final savedPos = parseFullscreenBarPosition(
+        bind.mainGetLocalOption(key: kOptionRemoteFullscreenBarPosition));
+    final hotspotVisible =
+        mainGetLocalBoolOptionSync(kOptionRemoteFullscreenBarHotspotVisible);
+    _fullscreenController = FullscreenTopBarController(
+      initialPinned: widget.state.pin,
+      initialPosition: savedPos,
+      initialHotspotVisible: hotspotVisible,
+    );
+    _fullscreenPinWorker = ever<bool>(widget.state._pin, (pinned) {
+      _fullscreenController.setPinned(pinned);
+    });
+    _fullscreenRelativeMouseWorker =
+        ever<bool>(widget.ffi.inputModel.relativeMouseMode, (active) {
+      if (active) {
+        _fullscreenController.collapseImmediately();
+      }
+    });
+    _fullscreenStateWorker = ever<bool>(stateGlobal.fullscreen, (fs) {
+      if (!fs) {
+        _fullscreenController.collapseImmediately();
+      }
+    });
   }
 
   @override
@@ -679,6 +709,10 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
   dispose() {
     ++_dockingOptionSyncSerial;
     widget.onEnterOrLeaveImageCleaner(identityHashCode(this));
+    _fullscreenPinWorker?.dispose();
+    _fullscreenRelativeMouseWorker?.dispose();
+    _fullscreenStateWorker?.dispose();
+    _fullscreenController.dispose();
     super.dispose();
   }
 
@@ -690,8 +724,14 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
           !_dockingOptionsInitialized.value) {
         return const SizedBox.shrink();
       }
-      // If toolbar is hidden, return empty widget
-      if (hide.value) {
+      // If toolbar is hidden or relative mouse mode is active, return empty widget
+      if (hide.value || widget.ffi.inputModel.relativeMouseMode.value) {
+        return const SizedBox.shrink();
+      }
+      if (stateGlobal.fullscreen.isTrue) {
+        return _buildFullscreenTopBar(context);
+      }
+      if (stateGlobal.showTabBar.isTrue && collapse.isTrue) {
         return const SizedBox.shrink();
       }
       final edge = _edge.value;
@@ -738,6 +778,416 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         ],
       );
     });
+  }
+
+  Widget _buildFullscreenTopBar(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _fullscreenController,
+      builder: (context, _) {
+        final pos = _fullscreenController.position;
+        final isVisible = _fullscreenController.isVisible;
+        final hotspotVisible = _fullscreenController.hotspotVisible;
+        final isVertical = pos == FullscreenBarPosition.leftDock;
+        final hiddenOffset =
+            isVertical ? const Offset(-1.2, 0) : const Offset(0, -1.2);
+
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            _buildFullscreenHotspot(pos, isVisible, hotspotVisible),
+            Align(
+              alignment:
+                  isVertical ? Alignment.centerLeft : Alignment.topCenter,
+              child: Padding(
+                padding: _fullscreenBarSideMargin(pos),
+                child: IgnorePointer(
+                  ignoring: !isVisible,
+                  child: AnimatedSlide(
+                    offset: isVisible ? Offset.zero : hiddenOffset,
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    child: AnimatedOpacity(
+                      opacity: isVisible ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOutCubic,
+                      child: MouseRegion(
+                        onEnter: (_) => _fullscreenController.onBarEnter(),
+                        onExit: (_) => _fullscreenController.onBarExit(),
+                        child: ColoredBox(
+                          color: Colors.transparent,
+                          child: Padding(
+                            padding: _fullscreenBarEdgeBridgePadding(pos),
+                            child: _buildFullscreenBarSurface(context, pos),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  EdgeInsets _fullscreenBarSideMargin(FullscreenBarPosition pos) {
+    switch (pos) {
+      case FullscreenBarPosition.topCenter:
+        return const EdgeInsets.symmetric(horizontal: 16);
+      case FullscreenBarPosition.topFull:
+        return EdgeInsets.zero;
+      case FullscreenBarPosition.leftDock:
+        return const EdgeInsets.symmetric(vertical: 16);
+    }
+  }
+
+  EdgeInsets _fullscreenBarEdgeBridgePadding(FullscreenBarPosition pos) {
+    switch (pos) {
+      case FullscreenBarPosition.topCenter:
+        return EdgeInsets.only(top: isMacOS ? 8.0 : 6.0);
+      case FullscreenBarPosition.topFull:
+        return EdgeInsets.zero;
+      case FullscreenBarPosition.leftDock:
+        return const EdgeInsets.only(left: 8.0);
+    }
+  }
+
+  Widget _buildFullscreenHotspot(
+    FullscreenBarPosition pos,
+    bool isVisible,
+    bool hotspotVisible,
+  ) {
+    if (isVisible) {
+      return const SizedBox.shrink();
+    }
+    final isVertical = pos == FullscreenBarPosition.leftDock;
+    final Alignment alignment =
+        isVertical ? Alignment.centerLeft : Alignment.topCenter;
+    final double width = pos == FullscreenBarPosition.topFull
+        ? double.infinity
+        : (pos == FullscreenBarPosition.topCenter ? 360.0 : 4.0);
+    final double height = isVertical ? 220.0 : (isMacOS ? 6.0 : 4.0);
+
+    return Align(
+      alignment: alignment,
+      child: MouseRegion(
+        opaque: false,
+        onEnter: (_) => _fullscreenController.onHotspotEnter(),
+        onExit: (_) => _fullscreenController.onHotspotExit(),
+        child: SizedBox(
+          width: width,
+          height: height,
+          child: hotspotVisible
+              ? Center(
+                  child: Container(
+                    width: isVertical ? 3.0 : 120.0,
+                    height: isVertical ? 120.0 : 3.0,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.55),
+                      borderRadius: BorderRadius.circular(1.5),
+                      border: Border.all(
+                        color: Colors.black.withOpacity(0.28),
+                        width: 0.5,
+                      ),
+                    ),
+                  ),
+                )
+              : null,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFullscreenBarSurface(
+    BuildContext context,
+    FullscreenBarPosition pos,
+  ) {
+    final theme = Theme.of(context);
+    final isLight = theme.brightness == Brightness.light;
+    final isVertical = pos == FullscreenBarPosition.leftDock;
+    final isTopFull = pos == FullscreenBarPosition.topFull;
+
+    final surfaceColor = isTopFull
+        ? (isLight ? const Color(0xFFF1F5F9) : const Color(0xFF18191E))
+        : (isLight
+            ? Colors.white.withOpacity(0.96)
+            : const Color(0xFF1E2028).withOpacity(0.95));
+    final borderColor = isLight
+        ? const Color(0xFFCBD5E1)
+        : Colors.white.withOpacity(0.16);
+    final borderRadius =
+        isTopFull ? BorderRadius.zero : BorderRadius.circular(10.0);
+
+    final onOpened = _fullscreenController.beginMenuInteraction;
+    final onClosed = _fullscreenController.endMenuInteraction;
+
+    final actionButtons = <Widget>[
+      _ControlMenu(
+        id: widget.id,
+        ffi: widget.ffi,
+        state: widget.state,
+        onMenuOpened: onOpened,
+        onMenuClosed: onClosed,
+      ),
+      if (bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) !=
+          'Y')
+        _DisplayMenu(
+          id: widget.id,
+          ffi: widget.ffi,
+          state: widget.state,
+          setFullscreen: _setFullscreen,
+          onMenuOpened: onOpened,
+          onMenuClosed: onClosed,
+        ),
+      if (widget.ffi.connType == ConnType.defaultConn &&
+          bind.mainGetBuildinOption(
+                  key: kOptionHideToolbarKeyboardSettings) !=
+              'Y')
+        _KeyboardMenu(
+          id: widget.id,
+          ffi: widget.ffi,
+          onMenuOpened: onOpened,
+          onMenuClosed: onClosed,
+        ),
+      _ChatMenu(
+        id: widget.id,
+        ffi: widget.ffi,
+        onMenuOpened: onOpened,
+        onMenuClosed: onClosed,
+      ),
+      if (!isWeb)
+        _VoiceCallMenu(
+          id: widget.id,
+          ffi: widget.ffi,
+          onMenuOpened: onOpened,
+          onMenuClosed: onClosed,
+        ),
+      if (!isWeb) const _RecordMenu(),
+      _FullscreenPositionMenu(
+        ffi: widget.ffi,
+        controller: _fullscreenController,
+        onSelectPosition: (nextPos) {
+          _fullscreenController.setPosition(nextPos);
+          bind.mainSetLocalOption(
+            key: kOptionRemoteFullscreenBarPosition,
+            value: nextPos.storageValue,
+          );
+        },
+        onToggleHotspotVisible: (visible) {
+          _fullscreenController.setHotspotVisible(visible);
+          mainSetLocalBoolOption(
+            kOptionRemoteFullscreenBarHotspotVisible,
+            visible,
+          );
+        },
+      ),
+      _PinMenu(state: widget.state),
+      _IconMenuButton(
+        icon: const Icon(Icons.fullscreen_exit, color: Colors.white, size: 18),
+        tooltip: 'Exit Fullscreen',
+        color: _ToolbarTheme.inactiveColor,
+        hoverColor: _ToolbarTheme.hoverInactiveColor,
+        onPressed: () => _setFullscreen(false),
+      ),
+      _CloseMenu(id: widget.id, ffi: widget.ffi),
+    ];
+
+    final displayStrip = Obx(() {
+      final privacyModeState = PrivacyModeState.find(widget.id);
+      final allowSwitch = privacyModeState.isEmpty ||
+          allowDisplaySwitchInPrivacyMode(pi, privacyModeState.value);
+      final count = pi.displaysCount.value;
+      if (!allowSwitch || count <= 1) {
+        return const SizedBox.shrink();
+      }
+      final current = CurrentDisplayState.find(widget.id).value;
+      final strip = RemoteDisplayTabStrip(
+        displayCount: count,
+        currentDisplay: current,
+        supportAllDisplays: !isWeb && pi.isSupportMultiDisplay,
+        allowDisplaySwitch: allowSwitch,
+        direction: isVertical ? Axis.vertical : Axis.horizontal,
+        allowTearOff: !isVertical,
+        roundedBottom: !isTopFull,
+        height: 30.0,
+        translator: translate,
+        onSelectDisplay: (index) {
+          openMonitorInTheSameTab(index, widget.ffi, pi,
+              updateCursorPos: false);
+        },
+        onDetachDisplay: (index) {
+          openMonitorInNewTabOrWindow(index, widget.ffi.id, pi);
+        },
+        onDraggingChanged: _fullscreenController.setDraggingTab,
+        onMenuOpened: onOpened,
+        onMenuClosed: onClosed,
+      );
+      return isVertical
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                strip,
+                Container(
+                  width: 24,
+                  height: 1,
+                  margin: const EdgeInsets.symmetric(vertical: 4),
+                  color: borderColor,
+                ),
+              ],
+            )
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                strip,
+                Container(
+                  width: 1,
+                  height: 20,
+                  margin: const EdgeInsets.symmetric(horizontal: 6),
+                  color: borderColor,
+                ),
+              ],
+            );
+    });
+
+    final Widget barContent;
+    if (isVertical) {
+      barContent = SingleChildScrollView(
+        scrollDirection: Axis.vertical,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              displayStrip,
+              ...actionButtons,
+            ],
+          ),
+        ),
+      );
+    } else if (isTopFull) {
+      barContent = Padding(
+        padding: const EdgeInsets.only(top: 4, left: 10, right: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Align(
+                alignment: Alignment.bottomLeft,
+                child: displayStrip,
+              ),
+            ),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: actionButtons,
+              ),
+            ),
+          ],
+        ),
+      );
+    } else {
+      barContent = SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              displayStrip,
+              ...actionButtons,
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Material(
+      elevation: isTopFull ? 2 : 6,
+      shadowColor: MyTheme.color(context).shadow,
+      color: surfaceColor,
+      borderRadius: borderRadius,
+      child: Theme(
+        data: themeData(),
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onSecondaryTapUp: (details) =>
+              _showFullscreenPositionContextMenu(context, details.globalPosition),
+          child: Container(
+            width: isTopFull ? double.infinity : null,
+            decoration: BoxDecoration(
+              borderRadius: borderRadius,
+              border: isTopFull
+                  ? Border(bottom: BorderSide(color: borderColor, width: 1))
+                  : Border.all(color: borderColor, width: 1),
+            ),
+            child: barContent,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showFullscreenPositionContextMenu(
+    BuildContext context,
+    Offset globalPosition,
+  ) async {
+    if (Navigator.maybeOf(context) == null) return;
+    _fullscreenController.beginMenuInteraction();
+    try {
+      final result = await showMenu<String>(
+        context: context,
+        position: RelativeRect.fromLTRB(
+          globalPosition.dx,
+          globalPosition.dy,
+          globalPosition.dx,
+          globalPosition.dy,
+        ),
+        items: [
+          CheckedPopupMenuItem<String>(
+            value: 'topCenter',
+            checked:
+                _fullscreenController.position == FullscreenBarPosition.topCenter,
+            child: Text(translate('Top Center')),
+          ),
+          CheckedPopupMenuItem<String>(
+            value: 'topFull',
+            checked:
+                _fullscreenController.position == FullscreenBarPosition.topFull,
+            child: Text(translate('Top Full')),
+          ),
+          CheckedPopupMenuItem<String>(
+            value: 'leftDock',
+            checked:
+                _fullscreenController.position == FullscreenBarPosition.leftDock,
+            child: Text(translate('Left Dock')),
+          ),
+          const PopupMenuDivider(),
+          CheckedPopupMenuItem<String>(
+            value: 'toggleHotspot',
+            checked: _fullscreenController.hotspotVisible,
+            child: Text(translate('Show edge indicator')),
+          ),
+        ],
+      );
+      if (!mounted || result == null) return;
+      if (result == 'toggleHotspot') {
+        final next = !_fullscreenController.hotspotVisible;
+        _fullscreenController.setHotspotVisible(next);
+        mainSetLocalBoolOption(kOptionRemoteFullscreenBarHotspotVisible, next);
+      } else {
+        final nextPos = parseFullscreenBarPosition(result);
+        _fullscreenController.setPosition(nextPos);
+        bind.mainSetLocalOption(
+          key: kOptionRemoteFullscreenBarPosition,
+          value: nextPos.storageValue,
+        );
+      }
+    } finally {
+      _fullscreenController.endMenuInteraction();
+    }
   }
 
   Widget _buildDragPreview(BuildContext context, _ToolbarEdge edge,
@@ -1308,9 +1758,16 @@ class _ControlMenu extends StatelessWidget {
   final String id;
   final FFI ffi;
   final ToolbarState state;
-  _ControlMenu(
-      {Key? key, required this.id, required this.ffi, required this.state})
-      : super(key: key);
+  final VoidCallback? onMenuOpened;
+  final VoidCallback? onMenuClosed;
+  _ControlMenu({
+    Key? key,
+    required this.id,
+    required this.ffi,
+    required this.state,
+    this.onMenuOpened,
+    this.onMenuClosed,
+  }) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
@@ -1320,6 +1777,8 @@ class _ControlMenu extends StatelessWidget {
         color: _ToolbarTheme.blueColor,
         hoverColor: _ToolbarTheme.hoverBlueColor,
         ffi: ffi,
+        onMenuOpened: onMenuOpened,
+        onMenuClosed: onMenuClosed,
         menuChildrenGetter: (_) => toolbarControls(context, id, ffi).map((e) {
               if (e.divider) {
                 return Divider();
@@ -1720,11 +2179,16 @@ class _DisplayMenu extends StatefulWidget {
   final FFI ffi;
   final ToolbarState state;
   final Function(bool) setFullscreen;
-  const _DisplayMenu(
-      {required this.id,
-      required this.ffi,
-      required this.state,
-      required this.setFullscreen});
+  final VoidCallback? onMenuOpened;
+  final VoidCallback? onMenuClosed;
+  const _DisplayMenu({
+    required this.id,
+    required this.ffi,
+    required this.state,
+    required this.setFullscreen,
+    this.onMenuOpened,
+    this.onMenuClosed,
+  });
 
   @override
   State<_DisplayMenu> createState() => _DisplayMenuState();
@@ -1823,6 +2287,8 @@ class _DisplayMenuState extends State<_DisplayMenu> {
       ffi: widget.ffi,
       color: _ToolbarTheme.blueColor,
       hoverColor: _ToolbarTheme.hoverBlueColor,
+      onMenuOpened: widget.onMenuOpened,
+      onMenuClosed: widget.onMenuClosed,
       menuChildrenGetter: menuChildrenGetter,
     );
   }
@@ -2552,10 +3018,14 @@ class _ResolutionsMenuState extends State<_ResolutionsMenu> {
 class _KeyboardMenu extends StatelessWidget {
   final String id;
   final FFI ffi;
+  final VoidCallback? onMenuOpened;
+  final VoidCallback? onMenuClosed;
   _KeyboardMenu({
     Key? key,
     required this.id,
     required this.ffi,
+    this.onMenuOpened,
+    this.onMenuClosed,
   }) : super(key: key);
 
   PeerInfo get pi => ffi.ffiModel.pi;
@@ -2584,6 +3054,8 @@ class _KeyboardMenu extends StatelessWidget {
         ffi: ffi,
         color: _ToolbarTheme.blueColor,
         hoverColor: _ToolbarTheme.hoverBlueColor,
+        onMenuOpened: onMenuOpened,
+        onMenuClosed: onMenuClosed,
         menuChildrenGetter: (_) => [
               keyboardMode(),
               localKeyboardType(),
@@ -2825,10 +3297,14 @@ class _KeyboardMenu extends StatelessWidget {
 class _ChatMenu extends StatefulWidget {
   final String id;
   final FFI ffi;
+  final VoidCallback? onMenuOpened;
+  final VoidCallback? onMenuClosed;
   _ChatMenu({
     Key? key,
     required this.id,
     required this.ffi,
+    this.onMenuOpened,
+    this.onMenuClosed,
   }) : super(key: key);
 
   @override
@@ -2852,6 +3328,8 @@ class _ChatMenuState extends State<_ChatMenu> {
           ffi: widget.ffi,
           color: _ToolbarTheme.blueColor,
           hoverColor: _ToolbarTheme.hoverBlueColor,
+          onMenuOpened: widget.onMenuOpened,
+          onMenuClosed: widget.onMenuClosed,
           menuChildrenGetter: (_) => [textChat(), voiceCall()]);
     }
   }
@@ -2900,10 +3378,14 @@ class _ChatMenuState extends State<_ChatMenu> {
 class _VoiceCallMenu extends StatelessWidget {
   final String id;
   final FFI ffi;
+  final VoidCallback? onMenuOpened;
+  final VoidCallback? onMenuClosed;
   _VoiceCallMenu({
     Key? key,
     required this.id,
     required this.ffi,
+    this.onMenuOpened,
+    this.onMenuClosed,
   }) : super(key: key);
 
   @override
@@ -2956,6 +3438,8 @@ class _VoiceCallMenu extends StatelessWidget {
               svg: 'assets/voice_call.svg',
               color: _ToolbarTheme.blueColor,
               hoverColor: _ToolbarTheme.hoverBlueColor,
+              onMenuOpened: onMenuOpened,
+              onMenuClosed: onMenuClosed,
               menuChildrenGetter: menuChildrenGetter,
               ffi: ffi,
             );
@@ -3109,6 +3593,72 @@ class _IconMenuButtonState extends State<_IconMenuButton> {
   }
 }
 
+class _FullscreenPositionMenu extends StatelessWidget {
+  final FFI ffi;
+  final FullscreenTopBarController controller;
+  final ValueChanged<FullscreenBarPosition> onSelectPosition;
+  final ValueChanged<bool> onToggleHotspotVisible;
+
+  const _FullscreenPositionMenu({
+    Key? key,
+    required this.ffi,
+    required this.controller,
+    required this.onSelectPosition,
+    required this.onToggleHotspotVisible,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return _IconSubmenuButton(
+      tooltip: 'Toolbar Position',
+      icon: const Icon(Icons.view_quilt_outlined, color: Colors.white, size: 18),
+      color: _ToolbarTheme.inactiveColor,
+      hoverColor: _ToolbarTheme.hoverInactiveColor,
+      ffi: ffi,
+      onMenuOpened: controller.beginMenuInteraction,
+      onMenuClosed: controller.endMenuInteraction,
+      menuChildrenGetter: (_) => [
+        RdoMenuButton<FullscreenBarPosition>(
+          value: FullscreenBarPosition.topCenter,
+          groupValue: controller.position,
+          onChanged: (v) {
+            if (v != null) onSelectPosition(v);
+          },
+          ffi: ffi,
+          child: Text(translate('Top Center')),
+        ),
+        RdoMenuButton<FullscreenBarPosition>(
+          value: FullscreenBarPosition.topFull,
+          groupValue: controller.position,
+          onChanged: (v) {
+            if (v != null) onSelectPosition(v);
+          },
+          ffi: ffi,
+          child: Text(translate('Top Full')),
+        ),
+        RdoMenuButton<FullscreenBarPosition>(
+          value: FullscreenBarPosition.leftDock,
+          groupValue: controller.position,
+          onChanged: (v) {
+            if (v != null) onSelectPosition(v);
+          },
+          ffi: ffi,
+          child: Text(translate('Left Dock')),
+        ),
+        const Divider(),
+        CkbMenuButton(
+          value: controller.hotspotVisible,
+          onChanged: (v) {
+            if (v != null) onToggleHotspotVisible(v);
+          },
+          ffi: ffi,
+          child: Text(translate('Show edge indicator')),
+        ),
+      ],
+    );
+  }
+}
+
 class _IconSubmenuButton extends StatefulWidget {
   final String tooltip;
   final String? svg;
@@ -3119,6 +3669,8 @@ class _IconSubmenuButton extends StatefulWidget {
   final MenuStyle? menuStyle;
   final FFI? ffi;
   final double? width;
+  final VoidCallback? onMenuOpened;
+  final VoidCallback? onMenuClosed;
 
   _IconSubmenuButton({
     Key? key,
@@ -3131,6 +3683,8 @@ class _IconSubmenuButton extends StatefulWidget {
     this.ffi,
     this.menuStyle,
     this.width,
+    this.onMenuOpened,
+    this.onMenuClosed,
   }) : super(key: key);
 
   @override
@@ -3159,6 +3713,8 @@ class _IconSubmenuButtonState extends State<_IconSubmenuButton> {
         width: widget.width ?? _ToolbarTheme.buttonSize,
         height: _ToolbarTheme.buttonSize,
         child: SubmenuButton(
+            onOpen: widget.onMenuOpened,
+            onClose: widget.onMenuClosed,
             menuStyle:
                 widget.menuStyle ?? _ToolbarTheme.defaultMenuStyle(context),
             style: _ToolbarTheme.defaultMenuButtonStyle,

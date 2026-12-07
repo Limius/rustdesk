@@ -6,10 +6,13 @@ import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
+import 'package:flutter_hbb/common/widgets/toolbar.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/models/input_model.dart';
+import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
 import 'package:flutter_hbb/desktop/pages/remote_page.dart';
+import 'package:flutter_hbb/desktop/widgets/remote_display_tab_strip.dart';
 import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/desktop/widgets/material_mod_popup_menu.dart'
@@ -136,9 +139,11 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
       body: DesktopTab(
         controller: tabController,
         onWindowCloseButton: handleWindowCloseButton,
+        middle: _ActiveSessionDisplayStrip(tabController: tabController),
         tail: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            _ActiveSessionTailActions(tabController: tabController),
             _RelativeMouseModeHint(tabController: tabController),
             const AddButton(),
           ],
@@ -624,5 +629,164 @@ class _RelativeMouseModeHint extends StatelessWidget {
         ),
       );
     });
+  }
+}
+
+class _ActiveRemoteSessionScope extends StatefulWidget {
+  final DesktopTabController tabController;
+  final Widget Function(BuildContext context, RemotePage remotePage, FFI ffi)
+      builder;
+
+  const _ActiveRemoteSessionScope({
+    Key? key,
+    required this.tabController,
+    required this.builder,
+  }) : super(key: key);
+
+  @override
+  State<_ActiveRemoteSessionScope> createState() =>
+      _ActiveRemoteSessionScopeState();
+}
+
+class _ActiveRemoteSessionScopeState extends State<_ActiveRemoteSessionScope> {
+  bool _postFrameScheduled = false;
+
+  void _scheduleRebuildIfNeeded() {
+    if (_postFrameScheduled) return;
+    _postFrameScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _postFrameScheduled = false;
+      if (mounted) {
+        setState(() {});
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      final tabState = widget.tabController.state.value;
+      if (tabState.tabs.isEmpty ||
+          tabState.selected < 0 ||
+          tabState.selected >= tabState.tabs.length) {
+        return const SizedBox.shrink();
+      }
+      final selectedTabInfo = tabState.selectedTabInfo;
+      if (selectedTabInfo.page is! RemotePage) {
+        return const SizedBox.shrink();
+      }
+      final remotePage = selectedTabInfo.page as RemotePage;
+      if (!Get.isRegistered<FFI>(tag: remotePage.id)) {
+        _scheduleRebuildIfNeeded();
+        return const SizedBox.shrink();
+      }
+      final ffi = Get.find<FFI>(tag: remotePage.id);
+      return widget.builder(context, remotePage, ffi);
+    });
+  }
+}
+
+class _ActiveSessionDisplayStrip extends StatelessWidget {
+  final DesktopTabController tabController;
+
+  const _ActiveSessionDisplayStrip({Key? key, required this.tabController})
+      : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return _ActiveRemoteSessionScope(
+      tabController: tabController,
+      builder: (context, remotePage, ffi) {
+        return Obx(() {
+          final pi = ffi.ffiModel.pi;
+          if (pi.isSet.isFalse || ffi.inputModel.relativeMouseMode.value) {
+            return const SizedBox.shrink();
+          }
+          final privacyModeState = PrivacyModeState.find(remotePage.id);
+          final allowSwitch = privacyModeState.isEmpty ||
+              allowDisplaySwitchInPrivacyMode(pi, privacyModeState.value);
+          final count = pi.displaysCount.value;
+          if (!allowSwitch || count <= 1) {
+            return const SizedBox.shrink();
+          }
+          final current = CurrentDisplayState.find(remotePage.id).value;
+          return Padding(
+            padding: const EdgeInsets.only(left: 6),
+            child: RemoteDisplayTabStrip(
+              displayCount: count,
+              currentDisplay: current,
+              supportAllDisplays: !isWeb && pi.isSupportMultiDisplay,
+              allowDisplaySwitch: allowSwitch,
+              height: kDesktopRemoteTabBarHeight - 1,
+              translator: translate,
+              onSelectDisplay: (index) {
+                openMonitorInTheSameTab(index, ffi, pi, updateCursorPos: false);
+              },
+              onDetachDisplay: (index) {
+                openMonitorInNewTabOrWindow(index, ffi.id, pi);
+              },
+            ),
+          );
+        });
+      },
+    );
+  }
+}
+
+class _ActiveSessionTailActions extends StatelessWidget {
+  final DesktopTabController tabController;
+
+  const _ActiveSessionTailActions({Key? key, required this.tabController})
+      : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return _ActiveRemoteSessionScope(
+      tabController: tabController,
+      builder: (context, remotePage, ffi) {
+        return Obx(() {
+          if (ffi.ffiModel.pi.isSet.isFalse ||
+              ffi.inputModel.relativeMouseMode.value) {
+            return const SizedBox.shrink();
+          }
+          final toolbarState = remotePage.toolbarState;
+          final isExpanded =
+              toolbarState.hide.isFalse && toolbarState.collapse.isFalse;
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ActionIcon(
+                message: 'Adjust Window',
+                icon: Icons.fit_screen_outlined,
+                iconSize: 15,
+                onTap: () {
+                  ScreenAdjustor(
+                    id: remotePage.id,
+                    ffi: ffi,
+                    cbExitFullscreen: () => stateGlobal.setFullscreen(false),
+                  ).doAdjustWindow(context);
+                },
+              ),
+              ActionIcon(
+                message: isExpanded ? 'Hide Toolbar' : 'Show Toolbar',
+                icon: Icons.tune,
+                iconSize: 15,
+                iconColor: isExpanded ? MyTheme.accent : null,
+                onTap: () {
+                  if (toolbarState.hide.isTrue) {
+                    toolbarState.switchHide(ffi.sessionId);
+                    if (toolbarState.collapse.isTrue) {
+                      toolbarState.switchCollapse(ffi.sessionId);
+                    }
+                  } else {
+                    toolbarState.switchCollapse(ffi.sessionId);
+                  }
+                },
+              ),
+            ],
+          );
+        });
+      },
+    );
   }
 }

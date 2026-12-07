@@ -167,6 +167,10 @@ const String kOptionAbTagsPanelWidth = "ab-tags-panel-width";
 const String kOptionAccessibleDevicesPanelWidth =
     "accessible-devices-panel-width";
 const String kOptionRemoteMenubarState = "remoteMenubarState";
+const String kOptionRemoteFullscreenBarPosition =
+    "remote-fullscreen-bar-position";
+const String kOptionRemoteFullscreenBarHotspotVisible =
+    "remote-fullscreen-bar-hotspot-visible";
 const String kOptionPeerSorting = "peer-sorting";
 const String kOptionPeerTabIndex = "peer-tab-index";
 const String kOptionPeerTabOrder = "peer-tab-order";

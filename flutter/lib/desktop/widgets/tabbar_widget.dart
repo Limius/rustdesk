@@ -245,6 +245,7 @@ class DesktopTab extends StatefulWidget {
   // Right click tab menu
   final TabMenuBuilder? tabMenuBuilder;
   final Widget? tail;
+  final Widget? middle;
   final Future<bool> Function()? onWindowCloseButton;
   final TabBuilder? tabBuilder;
   final LabelGetter? labelGetter;
@@ -270,6 +271,7 @@ class DesktopTab extends StatefulWidget {
     this.pageViewBuilder,
     this.tabMenuBuilder,
     this.tail,
+    this.middle,
     this.onWindowCloseButton,
     this.tabBuilder,
     this.labelGetter,
@@ -305,6 +307,7 @@ class _DesktopTabState extends State<DesktopTab>
       widget.pageViewBuilder;
   TabMenuBuilder? get tabMenuBuilder => widget.tabMenuBuilder;
   Widget? get tail => widget.tail;
+  Widget? get middle => widget.middle;
   Future<bool> Function()? get onWindowCloseButton =>
       widget.onWindowCloseButton;
   TabBuilder? get tabBuilder => widget.tabBuilder;
@@ -605,95 +608,154 @@ class _DesktopTabState extends State<DesktopTab>
             controller.tabType == DesktopTabType.install);
   }
 
+  Widget _buildTitleDragArea({
+    required bool isIncomingHomePage,
+    required Widget child,
+    HitTestBehavior? behavior,
+  }) {
+    return GestureDetector(
+      behavior: behavior,
+      // custom double tap handler
+      onTap: !isIncomingHomePage && showMaximize
+          ? () {
+              final current = DateTime.now().millisecondsSinceEpoch;
+              final elapsed = current - _lastClickTime;
+              _lastClickTime = current;
+              if (elapsed < bind.getDoubleClickTime()) {
+                // onDoubleTap
+                toggleMaximize(isMainWindow)
+                    .then((value) => stateGlobal.setMaximized(value));
+              }
+            }
+          : (isIncomingHomePage ? () {} : null), // Keep tap recognizer for Windows touch.
+      onPanStart: (_) => startDragging(isMainWindow),
+      onPanCancel: () {
+        // We want to disable dragging of the tab area in the tab bar.
+        // Disable dragging is needed because macOS handles dragging by default.
+        if (isMacOS) {
+          setMovable(isMainWindow, false);
+        }
+      },
+      onPanEnd: (_) {
+        if (isMacOS) {
+          setMovable(isMainWindow, false);
+        }
+      },
+      child: child,
+    );
+  }
+
+  Widget _buildTabBarLeading() {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Offstage(
+            offstage: !isMacOS,
+            child: const SizedBox(
+              width: 78,
+            )),
+        Offstage(
+          offstage: kUseCompatibleUiMode || isMacOS,
+          child: Row(children: [
+            Offstage(
+              offstage: !showLogo,
+              child: loadIcon(16),
+            ),
+            Offstage(
+                offstage: !showTitle,
+                child: const Text(
+                  "RustDesk",
+                  style: TextStyle(fontSize: 13),
+                ).marginOnly(left: 2))
+          ]).marginOnly(
+            left: 5,
+            right: 10,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildConnectionTabList() {
+    return Listener(
+      // handle mouse wheel
+      onPointerSignal: (e) {
+        if (e is PointerScrollEvent) {
+          final sc = controller.state.value.scrollController;
+          if (!sc.canScroll) return;
+          _scrollDebounce.call(() {
+            double adjust = 2.5;
+            sc.animateTo(sc.offset + e.scrollDelta.dy * adjust,
+                duration: Duration(milliseconds: 200), curve: Curves.ease);
+          });
+        }
+      },
+      child: _ListView(
+        controller: controller,
+        invisibleTabKeys: invisibleTabKeys,
+        tabBuilder: tabBuilder,
+        tabMenuBuilder: tabMenuBuilder,
+        labelGetter: labelGetter,
+        maxLabelWidth: maxLabelWidth,
+        selectedTabBackgroundColor: selectedTabBackgroundColor,
+        unSelectedTabBackgroundColor: unSelectedTabBackgroundColor,
+        selectedBorderColor: selectedBorderColor,
+      ),
+    );
+  }
+
   Widget _buildBar() {
     final isIncomingHomePage = bind.isIncomingOnly() && isInHomePage();
+    final middleWidget = middle;
     return Row(
       children: [
         Expanded(
-            child: GestureDetector(
-                // custom double tap handler
-                onTap: !isIncomingHomePage && showMaximize
-                    ? () {
-                        final current = DateTime.now().millisecondsSinceEpoch;
-                        final elapsed = current - _lastClickTime;
-                        _lastClickTime = current;
-                        if (elapsed < bind.getDoubleClickTime()) {
-                          // onDoubleTap
-                          toggleMaximize(isMainWindow)
-                              .then((value) => stateGlobal.setMaximized(value));
-                        }
-                      }
-                    : (isIncomingHomePage ? () {} : null), // Keep tap recognizer for Windows touch.
-                onPanStart: (_) => startDragging(isMainWindow),
-                onPanCancel: () {
-                  // We want to disable dragging of the tab area in the tab bar.
-                  // Disable dragging is needed because macOS handles dragging by default.
-                  if (isMacOS) {
-                    setMovable(isMainWindow, false);
-                  }
-                },
-                onPanEnd: (_) {
-                  if (isMacOS) {
-                    setMovable(isMainWindow, false);
-                  }
-                },
-                child: Row(
-                  children: [
-                    Offstage(
-                        offstage: !isMacOS,
-                        child: const SizedBox(
-                          width: 78,
-                        )),
-                    Offstage(
-                      offstage: kUseCompatibleUiMode || isMacOS,
-                      child: Row(children: [
-                        Offstage(
-                          offstage: !showLogo,
-                          child: loadIcon(16),
+          child: middleWidget == null
+              ? _buildTitleDragArea(
+                  isIncomingHomePage: isIncomingHomePage,
+                  child: Row(
+                    children: [
+                      _buildTabBarLeading(),
+                      Expanded(child: _buildConnectionTabList()),
+                    ],
+                  ),
+                )
+              : LayoutBuilder(
+                  builder: (context, constraints) {
+                    final maxMiddleWidth = constraints.maxWidth > 180
+                        ? constraints.maxWidth * 0.55
+                        : constraints.maxWidth * 0.5;
+                    return Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        _buildTitleDragArea(
+                          isIncomingHomePage: isIncomingHomePage,
+                          behavior: HitTestBehavior.translucent,
+                          child: const SizedBox.expand(),
                         ),
-                        Offstage(
-                            offstage: !showTitle,
-                            child: const Text(
-                              "RustDesk",
-                              style: TextStyle(fontSize: 13),
-                            ).marginOnly(left: 2))
-                      ]).marginOnly(
-                        left: 5,
-                        right: 10,
-                      ),
-                    ),
-                    Expanded(
-                        child: Listener(
-                            // handle mouse wheel
-                            onPointerSignal: (e) {
-                              if (e is PointerScrollEvent) {
-                                final sc =
-                                    controller.state.value.scrollController;
-                                if (!sc.canScroll) return;
-                                _scrollDebounce.call(() {
-                                  double adjust = 2.5;
-                                  sc.animateTo(
-                                      sc.offset + e.scrollDelta.dy * adjust,
-                                      duration: Duration(milliseconds: 200),
-                                      curve: Curves.ease);
-                                });
-                              }
-                            },
-                            child: _ListView(
-                              controller: controller,
-                              invisibleTabKeys: invisibleTabKeys,
-                              tabBuilder: tabBuilder,
-                              tabMenuBuilder: tabMenuBuilder,
-                              labelGetter: labelGetter,
-                              maxLabelWidth: maxLabelWidth,
-                              selectedTabBackgroundColor:
-                                  selectedTabBackgroundColor,
-                              unSelectedTabBackgroundColor:
-                                  unSelectedTabBackgroundColor,
-                              selectedBorderColor: selectedBorderColor,
-                            ))),
-                  ],
-                ))),
+                        Row(
+                          children: [
+                            _buildTabBarLeading(),
+                            Flexible(
+                              fit: FlexFit.loose,
+                              child: _buildConnectionTabList(),
+                            ),
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: maxMiddleWidth,
+                              ),
+                              child: Listener(
+                                behavior: HitTestBehavior.opaque,
+                                child: middleWidget,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    );
+                  },
+                ),
+        ),
         // hide simulated action buttons when we in compatible ui mode, because of reusing system title bar.
         WindowActionPanel(
           isMainWindow: isMainWindow,
@@ -1269,6 +1331,7 @@ class ActionIcon extends StatefulWidget {
   final bool isClose;
   final double iconSize;
   final double boxSize;
+  final Color? iconColor;
 
   const ActionIcon(
       {Key? key,
@@ -1278,7 +1341,8 @@ class ActionIcon extends StatefulWidget {
       this.onTapDown,
       this.isClose = false,
       this.iconSize = _kActionIconSize,
-      this.boxSize = _kTabBarHeight - 1})
+      this.boxSize = _kTabBarHeight - 1,
+      this.iconColor})
       : super(key: key);
 
   @override
@@ -1314,7 +1378,8 @@ class _ActionIconState extends State<ActionIcon> {
                     widget.icon,
                     color: hover.value && widget.isClose
                         ? Colors.white
-                        : MyTheme.tabbar(context).unSelectedIconColor,
+                        : (widget.iconColor ??
+                            MyTheme.tabbar(context).unSelectedIconColor),
                     size: widget.iconSize,
                   ),
                 ),
