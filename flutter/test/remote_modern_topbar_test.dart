@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_hbb/common.dart' show SessionID;
+import 'package:flutter_hbb/common.dart' show SessionID, checkUpdate;
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/widgets/fullscreen_topbar_controller.dart';
@@ -297,16 +297,25 @@ void main() {
           .first,
     );
     expect(barContainer.constraints?.maxHeight, 38.0);
-    final barDeco = barContainer.decoration as BoxDecoration;
-    expect(barDeco.color, const Color(0xFFEAECEF));
-    expect(
-      barDeco.border,
-      const Border(
-        bottom: BorderSide(color: Color(0xFFD5D9E0), width: 1),
+    expect(barContainer.color, const Color(0xFFDFE4EC));
+
+    final bridgeFinder = find.descendant(
+      of: find.byType(DesktopTab),
+      matching: find.byWidgetPredicate(
+        (w) => w is Container && w.color == const Color(0xFFF8FAFC),
       ),
     );
+    expect(bridgeFinder, findsOneWidget);
 
-    // Selected tab uses rounded capsule without hard blue bottom line.
+    final borderFinder = find.descendant(
+      of: find.byType(DesktopTab),
+      matching: find.byWidgetPredicate(
+        (w) => w is Container && w.color == const Color(0xFFD0D7E2),
+      ),
+    );
+    expect(borderFinder, findsOneWidget);
+
+    // Selected remote host badge uses quiet rounded capsule without heavy blue underline.
     final selectedCapsules = tester
         .widgetList<Container>(
           find.ancestor(
@@ -316,9 +325,10 @@ void main() {
         )
         .where((c) =>
             c.decoration is BoxDecoration &&
-            (c.decoration as BoxDecoration).color == Colors.white &&
+            (c.decoration as BoxDecoration).color ==
+                Colors.white.withOpacity(0.68) &&
             (c.decoration as BoxDecoration).borderRadius ==
-                BorderRadius.circular(8))
+                BorderRadius.circular(7))
         .toList();
     expect(selectedCapsules, hasLength(1));
 
@@ -441,5 +451,57 @@ void main() {
     expect(clamped, isNotNull);
     expect(clamped!.height, closeTo(900, 0.01));
     expect(clamped.width, closeTo((900 - 38.0) * 900 / 1600, 0.01));
+  });
+
+  test('ScreenAdjustor.pickBestMatchingResolution selects highest 16:10 mode for MBP fullscreen',
+      () {
+    final supported = [
+      Resolution(2560, 1440),
+      Resolution(1920, 1080),
+      Resolution(1680, 1050),
+      Resolution(1920, 1200),
+      Resolution(1600, 900),
+    ];
+
+    final picked = ScreenAdjustor.pickBestMatchingResolution(
+      targetAspectWidth: 2880,
+      targetAspectHeight: 1800,
+      currentWidth: 2560,
+      currentHeight: 1440,
+      supportedResolutions: supported,
+    );
+    expect(picked, isNotNull);
+    expect(picked!.width, 1920);
+    expect(picked.height, 1200);
+
+    // Already matching 16:10 -> returns null.
+    final alreadyMatched = ScreenAdjustor.pickBestMatchingResolution(
+      targetAspectWidth: 2880,
+      targetAspectHeight: 1800,
+      currentWidth: 1920,
+      currentHeight: 1200,
+      supportedResolutions: supported,
+    );
+    expect(alreadyMatched, isNull);
+
+    // Virtual display uses exact target resolution.
+    final virtualRes = ScreenAdjustor.pickBestMatchingResolution(
+      targetAspectWidth: 2560,
+      targetAspectHeight: 1600,
+      currentWidth: 2560,
+      currentHeight: 1440,
+      supportedResolutions: const [],
+      isVirtualDisplay: true,
+    );
+    expect(virtualRes, isNotNull);
+    expect(virtualRes!.width, 2560);
+    expect(virtualRes.height, 1600);
+  });
+
+  test('checkUpdate disables software update checks and clears updateUrl', () {
+    stateGlobal.updateUrl.value = 'https://example.com/update';
+    checkUpdate();
+    expect(kSoftwareUpdateCheckEnabled, isFalse);
+    expect(stateGlobal.updateUrl.value, isEmpty);
   });
 }

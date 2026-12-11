@@ -601,14 +601,14 @@ class _GeneralState extends State<_General> {
             ),
           ),
       ],
-      if (!isWeb && !bind.isCustomClient())
+      if (kSoftwareUpdateCheckEnabled && !isWeb && !bind.isCustomClient())
         _OptionCheckBox(
           context,
           'Check for software update on startup',
           kOptionEnableCheckUpdate,
           isServer: false,
         ),
-      if (showAutoUpdate)
+      if (kSoftwareUpdateCheckEnabled && showAutoUpdate)
         _OptionCheckBox(
           context,
           'Auto update',

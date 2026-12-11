@@ -1162,7 +1162,9 @@ class _ImagePaintState extends State<ImagePaint> {
               onHover: (evt) {},
               child: child);
         });
-    if (c.imageOverflow.isTrue && c.scrollStyle != ScrollStyle.scrollauto) {
+    if (c.imageOverflow.isTrue &&
+        c.scrollStyle != ScrollStyle.scrollauto &&
+        c.viewStyle.style != kRemoteViewStyleAdaptive) {
       final paintWidth = c.getDisplayWidth() * s;
       final paintHeight = c.getDisplayHeight() * s;
       final paintSize = Size(paintWidth, paintHeight);
@@ -1187,23 +1189,55 @@ class _ImagePaintState extends State<ImagePaint> {
                 )),
           ));
     } else {
-      if (c.size.width > 0 && c.size.height > 0) {
-        final paintWidget =
-            m.useTextureRender || widget.ffi.ffiModel.pi.forceTextureRender
-                ? _BuildPaintTextureRender(
-                    c,
-                    s,
-                    Offset(
-                      isLinux ? c.x.toInt().toDouble() : c.x,
-                      isLinux ? c.y.toInt().toDouble() : c.y,
-                    ),
-                    c.size,
-                    isViewOriginal())
-                : _buildScrollAutoNonTextureRender(m, c, s);
-        return mouseRegion(child: _buildListener(paintWidget));
-      } else {
-        return Container();
-      }
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final liveWidth =
+              constraints.maxWidth.isFinite && constraints.maxWidth > 0
+                  ? constraints.maxWidth
+                  : c.size.width;
+          final liveHeight =
+              constraints.maxHeight.isFinite && constraints.maxHeight > 0
+                  ? constraints.maxHeight
+                  : c.size.height;
+          if (liveWidth <= 0 || liveHeight <= 0) {
+            return Container();
+          }
+
+          double liveScale = s;
+          Size liveSize = c.size.width > 0 && c.size.height > 0
+              ? c.size
+              : Size(liveWidth, liveHeight);
+          Offset liveOffset = Offset(
+            isLinux ? c.x.toInt().toDouble() : c.x,
+            isLinux ? c.y.toInt().toDouble() : c.y,
+          );
+
+          if (c.viewStyle.style == kRemoteViewStyleAdaptive) {
+            final dw = c.getDisplayWidth();
+            final dh = c.getDisplayHeight();
+            if (dw > 0 && dh > 0) {
+              final sx = liveWidth / dw;
+              final sy = liveHeight / dh;
+              liveScale = sx < sy ? sx : sy;
+              liveSize = Size(liveWidth, liveHeight);
+              final lx = (liveWidth - dw * liveScale) / 2;
+              final ly = (liveHeight - dh * liveScale) / 2;
+              liveOffset = Offset(
+                isLinux ? lx.toInt().toDouble() : lx,
+                isLinux ? ly.toInt().toDouble() : ly,
+              );
+            }
+          }
+
+          final paintWidget = m.useTextureRender ||
+                  widget.ffi.ffiModel.pi.forceTextureRender
+              ? _BuildPaintTextureRender(
+                  c, liveScale, liveOffset, liveSize, isViewOriginal())
+              : _buildScrollAutoNonTextureRender(
+                  m, c, liveScale, liveOffset, liveSize);
+          return mouseRegion(child: _buildListener(paintWidget));
+        },
+      );
     }
   }
 
@@ -1275,7 +1309,7 @@ class _ImagePaintState extends State<ImagePaint> {
   }
 
   Widget _buildScrollAutoNonTextureRender(
-      ImageModel m, CanvasModel c, double s) {
+      ImageModel m, CanvasModel c, double s, Offset offset, Size size) {
     double sizeScale = s;
     if (widget.ffi.ffiModel.isPeerLinux) {
       final displays = widget.ffi.ffiModel.pi.getCurDisplays();
@@ -1284,11 +1318,11 @@ class _ImagePaintState extends State<ImagePaint> {
       }
     }
     return CustomPaint(
-      size: Size(c.size.width, c.size.height),
+      size: size,
       painter: ImagePainter(
           image: m.image,
-          x: c.x / sizeScale,
-          y: c.y / sizeScale,
+          x: offset.dx / sizeScale,
+          y: offset.dy / sizeScale,
           scale: sizeScale),
     );
   }

@@ -2316,7 +2316,29 @@ class ScreenAdjustor {
     return Rect.fromLTWH(left, top, targetW, targetH);
   }
 
-  Future<void> adjustWindowToFitContent([BuildContext? context]) async {
+  static Future<void> syncMacOSAspectLock({
+    required bool enabled,
+    double aspectWidth = 0,
+    double aspectHeight = 0,
+    double chromeWidth = 0,
+    double chromeHeight = 0,
+  }) async {
+    if (!isMacOS || isWeb) return;
+    try {
+      await kMacOSPermChannel.invokeMethod('setWindowAspectLock', {
+        'enabled': enabled,
+        'aspectWidth': aspectWidth,
+        'aspectHeight': aspectHeight,
+        'chromeWidth': chromeWidth,
+        'chromeHeight': chromeHeight,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> adjustWindowToFitContent([
+    BuildContext? context,
+    bool exitFullscreenIfNeeded = true,
+  ]) async {
     if (isWeb) return;
     final views = WidgetsBinding.instance.platformDispatcher.views;
     if (context == null && views.isEmpty) {
@@ -2326,6 +2348,11 @@ class ScreenAdjustor {
         ? View.of(context)
         : (views.isNotEmpty ? views.first : null);
     if (view == null) return;
+
+    final wasFullscreen = isFullscreen;
+    if (wasFullscreen && !exitFullscreenIfNeeded) {
+      return;
+    }
 
     final currentViewStyle =
         await bind.sessionGetViewStyle(sessionId: ffi.sessionId) ?? '';
@@ -2338,13 +2365,15 @@ class ScreenAdjustor {
     }
 
     final wc = WindowController.fromWindowId(windowId);
-    final wasFullscreen = isFullscreen;
     if (wasFullscreen) {
       cbExitFullscreen();
       await Future.delayed(const Duration(milliseconds: 700));
     }
     final maximized = await isWindowMaximized();
     if (maximized == true) {
+      if (!exitFullscreenIfNeeded) {
+        return;
+      }
       try {
         await wc.unmaximize();
         stateGlobal.setMaximized(false);
@@ -2412,12 +2441,74 @@ class ScreenAdjustor {
       verticalEdges: verticalEdges,
     );
     if (frame == null) return;
+    if ((frame.left - wndRect.left).abs() <= 1.5 &&
+        (frame.top - wndRect.top).abs() <= 1.5 &&
+        (frame.width - wndRect.width).abs() <= 1.5 &&
+        (frame.height - wndRect.height).abs() <= 1.5) {
+      return;
+    }
 
     try {
       await wc.setFrame(frame);
       stateGlobal.setMaximized(false);
       await ffi.canvasModel.updateViewStyle();
     } catch (_) {}
+  }
+
+  static Future<Size?> getLocalScreenPhysicalSize() async {
+    if (isWeb) return null;
+    try {
+      final info = await window_size.getWindowInfo();
+      final screen = info.screen;
+      if (screen == null) return null;
+      final scale = screen.scaleFactor > 0 ? screen.scaleFactor : 1.0;
+      return Size(screen.frame.width * scale, screen.frame.height * scale);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Resolution? pickBestMatchingResolution({
+    required double targetAspectWidth,
+    required double targetAspectHeight,
+    required int currentWidth,
+    required int currentHeight,
+    required List<Resolution> supportedResolutions,
+    bool isVirtualDisplay = false,
+  }) {
+    if (targetAspectWidth <= 0 ||
+        targetAspectHeight <= 0 ||
+        currentWidth <= 0 ||
+        currentHeight <= 0) {
+      return null;
+    }
+    final targetRatio = targetAspectWidth / targetAspectHeight;
+    final currentRatio = currentWidth / currentHeight;
+    if ((currentRatio - targetRatio).abs() / targetRatio <= 0.015) {
+      return null;
+    }
+    if (isVirtualDisplay) {
+      final targetW = targetAspectWidth.round();
+      final targetH = targetAspectHeight.round();
+      if (targetW >= 640 && targetH >= 480) {
+        return Resolution(targetW, targetH);
+      }
+    }
+    Resolution? best;
+    int bestPixels = -1;
+    for (final r in supportedResolutions) {
+      if (r.width <= 0 || r.height <= 0) continue;
+      final ratio = r.width / r.height;
+      if ((ratio - targetRatio).abs() / targetRatio > 0.015) {
+        continue;
+      }
+      final pixels = r.width * r.height;
+      if (pixels > bestPixels) {
+        bestPixels = pixels;
+        best = r;
+      }
+    }
+    return best;
   }
 
   updateScreen() async {

@@ -35,8 +35,99 @@ class RelativeMouseState {
     private init() {}
 }
 
+private final class WindowAspectLockState {
+    var enabled: Bool = false
+    var aspectWidth: Double = 0
+    var aspectHeight: Double = 0
+    var chromeWidth: Double = 0
+    var chromeHeight: Double = 0
+}
+
+private final class AspectRatioWindowDelegateProxy: NSObject, NSWindowDelegate {
+    weak var wrappedDelegate: NSWindowDelegate?
+    let lockState = WindowAspectLockState()
+
+    init(wrapping delegate: NSWindowDelegate?) {
+        self.wrappedDelegate = delegate
+        super.init()
+    }
+
+    override func responds(to aSelector: Selector!) -> Bool {
+        if aSelector == #selector(NSWindowDelegate.windowWillResize(_:to:)) {
+            return true
+        }
+        if super.responds(to: aSelector) {
+            return true
+        }
+        return wrappedDelegate?.responds(to: aSelector) ?? false
+    }
+
+    override func forwardingTarget(for aSelector: Selector!) -> Any? {
+        if aSelector == #selector(NSWindowDelegate.windowWillResize(_:to:)) {
+            return self
+        }
+        if let wrapped = wrappedDelegate, wrapped.responds(to: aSelector) {
+            return wrapped
+        }
+        return super.forwardingTarget(for: aSelector)
+    }
+
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        let proposed = wrappedDelegate?.windowWillResize?(sender, to: frameSize) ?? frameSize
+        guard lockState.enabled,
+              lockState.aspectWidth > 0,
+              lockState.aspectHeight > 0,
+              !sender.styleMask.contains(.fullScreen) else {
+            return proposed
+        }
+
+        let ratio = CGFloat(lockState.aspectWidth / lockState.aspectHeight)
+        guard ratio.isFinite, ratio > 0 else {
+            return proposed
+        }
+
+        let frameOverheadW = max(0, sender.frame.width - (sender.contentView?.frame.width ?? sender.frame.width))
+        let frameOverheadH = max(0, sender.frame.height - (sender.contentView?.frame.height ?? sender.frame.height))
+        let chromeW = CGFloat(max(0, lockState.chromeWidth)) + frameOverheadW
+        let chromeH = CGFloat(max(0, lockState.chromeHeight)) + frameOverheadH
+
+        let visibleSize = sender.screen?.visibleFrame.size ?? NSSize(width: 10000, height: 10000)
+        let minCanvasW = max(300.0, sender.minSize.width - chromeW)
+        let minCanvasH = max(200.0, sender.minSize.height - chromeH)
+        let maxCanvasW = max(minCanvasW, visibleSize.width - chromeW)
+        let maxCanvasH = max(minCanvasH, visibleSize.height - chromeH)
+
+        let effectiveMinW = max(minCanvasW, minCanvasH * ratio)
+        let effectiveMaxW = max(effectiveMinW, min(maxCanvasW, maxCanvasH * ratio))
+
+        let currentSize = sender.frame.size
+        let dw = abs(proposed.width - currentSize.width)
+        let dh = abs(proposed.height - currentSize.height)
+
+        var canvasW: CGFloat
+        if dw >= dh {
+            canvasW = proposed.width - chromeW
+        } else {
+            let canvasH = proposed.height - chromeH
+            canvasW = canvasH * ratio
+        }
+
+        canvasW = min(effectiveMaxW, max(effectiveMinW, canvasW))
+        let canvasH = canvasW / ratio
+
+        return NSSize(
+            width: round(canvasW + chromeW),
+            height: round(canvasH + chromeH)
+        )
+    }
+}
+
 class MainFlutterWindow: NSWindow {
     private static let fullscreenWorkAreaSizes = NSMapTable<NSWindow, NSValue>(
+        keyOptions: [.weakMemory, .objectPointerPersonality],
+        valueOptions: .strongMemory
+    )
+    private static let aspectLockProxies = NSMapTable<NSWindow, AspectRatioWindowDelegateProxy>(
         keyOptions: [.weakMemory, .objectPointerPersonality],
         valueOptions: .strongMemory
     )
@@ -307,6 +398,40 @@ class MainFlutterWindow: NSWindow {
                         break
                     }
                     result([Double(size.width), Double(size.height)])
+
+                case "setWindowAspectLock":
+                    guard Thread.isMainThread,
+                          let window = registrar.view?.window else {
+                        result(false)
+                        break
+                    }
+                    let arg = (call.arguments as? [String: Any]) ?? [:]
+                    let enabled = (arg["enabled"] as? Bool) ?? false
+                    let aspectWidth = (arg["aspectWidth"] as? NSNumber)?.doubleValue ?? 0
+                    let aspectHeight = (arg["aspectHeight"] as? NSNumber)?.doubleValue ?? 0
+                    let chromeWidth = (arg["chromeWidth"] as? NSNumber)?.doubleValue ?? 0
+                    let chromeHeight = (arg["chromeHeight"] as? NSNumber)?.doubleValue ?? 0
+
+                    let proxy: AspectRatioWindowDelegateProxy
+                    if let existingProxy = MainFlutterWindow.aspectLockProxies.object(forKey: window) {
+                        proxy = existingProxy
+                        if window.delegate !== proxy {
+                            proxy.wrappedDelegate = window.delegate
+                            window.delegate = proxy
+                        }
+                    } else {
+                        proxy = AspectRatioWindowDelegateProxy(wrapping: window.delegate)
+                        MainFlutterWindow.aspectLockProxies.setObject(proxy, forKey: window)
+                        window.delegate = proxy
+                    }
+
+                    proxy.lockState.enabled = enabled
+                    proxy.lockState.aspectWidth = aspectWidth
+                    proxy.lockState.aspectHeight = aspectHeight
+                    proxy.lockState.chromeWidth = chromeWidth
+                    proxy.lockState.chromeHeight = chromeHeight
+                    result(true)
+                    break
 
                 default:
                     result(FlutterMethodNotImplemented)

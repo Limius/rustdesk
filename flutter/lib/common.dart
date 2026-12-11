@@ -4106,6 +4106,10 @@ void earlyAssert() {
 }
 
 void checkUpdate() {
+  stateGlobal.updateUrl.value = '';
+  if (!kSoftwareUpdateCheckEnabled) {
+    return;
+  }
   if (!isWeb) {
     if (!bind.isCustomClient()) {
       platformFFI.registerEventHandler(

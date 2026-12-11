@@ -571,22 +571,34 @@ class _DesktopTabState extends State<DesktopTab>
         if (stateGlobal.showTabBar.isTrue &&
             !(kUseCompatibleUiMode && isHideSingleItem())) {
           if (modernStyle) {
+            final shelfBg = isLight
+                ? const Color(0xFFDFE4EC)
+                : const Color(0xFF161920);
+            final bridgeBg = isLight
+                ? const Color(0xFFF8FAFC)
+                : const Color(0xFF252A34);
+            final borderColor = isLight
+                ? const Color(0xFFD0D7E2)
+                : const Color(0xFF2D333F);
             return Container(
               height: barHeight,
-              decoration: BoxDecoration(
-                color: isLight
-                    ? const Color(0xFFEAECEF)
-                    : const Color(0xFF1B1E24),
-                border: Border(
-                  bottom: BorderSide(
-                    color: isLight
-                        ? const Color(0xFFD5D9E0)
-                        : const Color(0xFF2D333F),
-                    width: 1,
+              color: shelfBg,
+              child: Column(
+                children: [
+                  SizedBox(
+                    height: barHeight - 3,
+                    child: _buildBar(),
                   ),
-                ),
+                  Container(
+                    height: 2,
+                    color: bridgeBg,
+                  ),
+                  Container(
+                    height: 1,
+                    color: borderColor,
+                  ),
+                ],
               ),
-              child: _buildBar(),
             );
           }
           final showBottomDivider = _showTabBarBottomDivider(tabType);
@@ -796,7 +808,10 @@ class _DesktopTabState extends State<DesktopTab>
                           child: const SizedBox.expand(),
                         ),
                         Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
+                          crossAxisAlignment: modernStyle &&
+                                  tabType == DesktopTabType.remoteScreen
+                              ? CrossAxisAlignment.end
+                              : CrossAxisAlignment.center,
                           children: [
                             _buildTabBarLeading(),
                             Flexible(
@@ -1349,14 +1364,22 @@ class _TabState extends State<_Tab> with RestorationMixin {
     RxBool hover,
   ) {
     final isLight = Theme.of(context).brightness == Brightness.light;
-    final selectedBg = isLight ? Colors.white : const Color(0xFF282D37);
+    final isRemoteHostBadge = widget.tabType == DesktopTabType.remoteScreen;
+    final selectedBg = isRemoteHostBadge
+        ? (isLight
+            ? Colors.white.withOpacity(0.68)
+            : Colors.white.withOpacity(0.14))
+        : (isLight ? Colors.white : const Color(0xFF282D37));
     final hoverBg = isLight
-        ? const Color(0xFFE2E8F0).withOpacity(0.85)
+        ? Colors.black.withOpacity(0.055)
         : Colors.white.withOpacity(0.08);
-    final selectedBorderColor =
-        isLight ? const Color(0xFFCBD5E1) : Colors.white.withOpacity(0.16);
+    final selectedBorderColor = isRemoteHostBadge
+        ? (isLight
+            ? Colors.black.withOpacity(0.06)
+            : Colors.white.withOpacity(0.12))
+        : (isLight ? const Color(0xFFCBD5E1) : Colors.white.withOpacity(0.16));
     final dividerColor =
-        isLight ? const Color(0xFFCBD5E1) : Colors.white.withOpacity(0.14);
+        isLight ? const Color(0xFFC4CCD8) : Colors.white.withOpacity(0.14);
 
     return Obx(() {
       final isHovered = hover.value;
@@ -1380,20 +1403,24 @@ class _TabState extends State<_Tab> with RestorationMixin {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Container(
-                height: 28.0,
-                margin: const EdgeInsets.symmetric(horizontal: 2),
+                height: isRemoteHostBadge ? 25.0 : 28.0,
+                margin: EdgeInsets.only(
+                  left: 2,
+                  right: 2,
+                  bottom: isRemoteHostBadge ? 4.0 : 0.0,
+                ),
                 padding: EdgeInsets.only(
-                  left: 10,
-                  right: widget.closable ? 6 : 10,
+                  left: isRemoteHostBadge ? 8 : 10,
+                  right: widget.closable ? 5 : 9,
                 ),
                 decoration: BoxDecoration(
                   color: bgColor,
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(isRemoteHostBadge ? 7 : 8),
                   border: Border.all(
                     color: isSelected ? selectedBorderColor : Colors.transparent,
                     width: 1,
                   ),
-                  boxShadow: isSelected
+                  boxShadow: isSelected && !isRemoteHostBadge
                       ? [
                           BoxShadow(
                             color: Colors.black
@@ -1423,7 +1450,11 @@ class _TabState extends State<_Tab> with RestorationMixin {
                 Container(
                   width: 1,
                   height: 14,
-                  margin: const EdgeInsets.symmetric(horizontal: 2),
+                  margin: EdgeInsets.only(
+                    left: 2,
+                    right: 2,
+                    bottom: isRemoteHostBadge ? 4.0 : 0.0,
+                  ),
                   color: dividerColor,
                 ),
             ],

@@ -11,6 +11,7 @@ void main() {
     int currentDisplay = 0,
     bool supportAllDisplays = true,
     bool allowDisplaySwitch = true,
+    bool chromeTabs = false,
     Axis direction = Axis.horizontal,
     ValueChanged<int>? onSelectDisplay,
     ValueChanged<int>? onDetachDisplay,
@@ -25,6 +26,9 @@ void main() {
       currentDisplay: currentDisplay,
       supportAllDisplays: supportAllDisplays,
       allowDisplaySwitch: allowDisplaySwitch,
+      chromeTabs: chromeTabs,
+      roundedBottom: !chromeTabs,
+      height: chromeTabs ? 31.0 : 28.0,
       direction: direction,
       onSelectDisplay: onSelectDisplay ?? (_) {},
       onDetachDisplay: onDetachDisplay,
@@ -288,5 +292,29 @@ void main() {
     expect(find.text('2'), findsOneWidget);
     expect(find.text('3'), findsOneWidget);
     expect(find.byIcon(Icons.grid_view_rounded), findsOneWidget);
+  });
+
+  testWidgets(
+      'chromeTabs renders shoulder-curve CustomPaint for active monitor tab',
+      (tester) async {
+    int selected = 0;
+    await tester.pumpWidget(buildStrip(
+      displayCount: 2,
+      currentDisplay: selected,
+      chromeTabs: true,
+      onSelectDisplay: (index) => selected = index,
+      onDetachDisplay: (_) {},
+    ));
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(CustomPaint), findsWidgets);
+    expect(find.text('Monitor 1'), findsOneWidget);
+    expect(find.text('Monitor 2'), findsOneWidget);
+    expect(find.text('All monitors'), findsOneWidget);
+
+    await tester.tap(find.text('Monitor 2'));
+    await tester.pump();
+    expect(selected, 1);
   });
 }

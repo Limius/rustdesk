@@ -133,6 +133,10 @@ Future<void> initEnv(String appType) async {
 void runMainApp(bool startService) async {
   // register uni links
   await initEnv(kAppTypeMain);
+  if (isMacOS && bind.mainGetUserDefaultOption(key: kOptionViewStyle).isEmpty) {
+    await bind.mainSetUserDefaultOption(
+        key: kOptionViewStyle, value: kRemoteViewStyleAdaptive);
+  }
   checkUpdate();
   // trigger connection status updater
   await bind.mainCheckConnectStatus();

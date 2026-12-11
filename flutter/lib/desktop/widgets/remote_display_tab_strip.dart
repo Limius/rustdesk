@@ -13,6 +13,7 @@ class RemoteDisplayTabStrip extends StatefulWidget {
   final Axis direction;
   final bool allowTearOff;
   final bool roundedBottom;
+  final bool chromeTabs;
   final double height;
   final ValueChanged<int> onSelectDisplay;
   final ValueChanged<int>? onDetachDisplay;
@@ -32,6 +33,7 @@ class RemoteDisplayTabStrip extends StatefulWidget {
     this.direction = Axis.horizontal,
     this.allowTearOff = true,
     this.roundedBottom = true,
+    this.chromeTabs = false,
     this.height = 28.0,
     this.onDraggingChanged,
     this.onMenuOpened,
@@ -201,15 +203,36 @@ class _RemoteDisplayTabStripState extends State<RemoteDisplayTabStrip> {
         physics: const ClampingScrollPhysics(),
         child: Row(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
+          crossAxisAlignment: widget.chromeTabs
+              ? CrossAxisAlignment.end
+              : CrossAxisAlignment.center,
           children: [
             for (int i = 0; i < indices.length; i++) ...[
-              if (i > 0) const SizedBox(width: 4),
+              if (i > 0)
+                if (widget.chromeTabs)
+                  _buildChromeDivider(
+                    context,
+                    visible: indices[i - 1] != widget.currentDisplay &&
+                        indices[i] != widget.currentDisplay,
+                  )
+                else
+                  const SizedBox(width: 4),
               _buildHorizontalTab(context, indices[i]),
             ],
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildChromeDivider(BuildContext context, {required bool visible}) {
+    if (!visible) return const SizedBox(width: 2);
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    return Container(
+      width: 1,
+      height: 14,
+      margin: const EdgeInsets.only(left: 2, right: 2, bottom: 9),
+      color: isLight ? const Color(0xFFC4CCD8) : Colors.white.withOpacity(0.14),
     );
   }
 
@@ -223,11 +246,13 @@ class _RemoteDisplayTabStripState extends State<RemoteDisplayTabStrip> {
     final tr = widget.translator;
 
     const selectedBadgeColor = Color(0xFF2563EB);
-    final selectedBg = isLight
-        ? Colors.white
-        : Color.alphaBlend(Colors.white.withOpacity(0.12), theme.cardColor);
+    final selectedBg = widget.chromeTabs
+        ? (isLight ? const Color(0xFFF8FAFC) : const Color(0xFF252A34))
+        : (isLight
+            ? Colors.white
+            : Color.alphaBlend(Colors.white.withOpacity(0.12), theme.cardColor));
     final unselectedHoverBg = isLight
-        ? const Color(0xFFE2E8F0).withOpacity(0.85)
+        ? Colors.black.withOpacity(0.055)
         : Colors.white.withOpacity(0.08);
     final bgColor = isSelected
         ? selectedBg
@@ -243,16 +268,28 @@ class _RemoteDisplayTabStripState extends State<RemoteDisplayTabStrip> {
         ? (isLight ? const Color(0xFFCBD5E1) : Colors.white.withOpacity(0.16))
         : Colors.transparent;
 
-    final badgeBg = isSelected
-        ? selectedBadgeColor
-        : (isLight
-            ? const Color(0xFFDDE3EC)
-            : Colors.white.withOpacity(0.14));
-    final badgeTextColor = isSelected
-        ? Colors.white
-        : (isLight
-            ? const Color(0xFF475569)
-            : theme.colorScheme.onSurface.withOpacity(0.9));
+    final badgeBg = widget.chromeTabs
+        ? (isSelected
+            ? (isLight ? const Color(0xFFE0EAFF) : const Color(0xFF2563EB))
+            : (isLight
+                ? Colors.black.withOpacity(0.08)
+                : Colors.white.withOpacity(0.12)))
+        : (isSelected
+            ? selectedBadgeColor
+            : (isLight
+                ? const Color(0xFFDDE3EC)
+                : Colors.white.withOpacity(0.14)));
+    final badgeTextColor = widget.chromeTabs
+        ? (isSelected
+            ? (isLight ? const Color(0xFF1D4ED8) : Colors.white)
+            : (isLight
+                ? const Color(0xFF475569)
+                : theme.colorScheme.onSurface.withOpacity(0.88)))
+        : (isSelected
+            ? Colors.white
+            : (isLight
+                ? const Color(0xFF475569)
+                : theme.colorScheme.onSurface.withOpacity(0.9)));
 
     final borderRadius = widget.roundedBottom
         ? BorderRadius.circular(8)
@@ -265,101 +302,137 @@ class _RemoteDisplayTabStripState extends State<RemoteDisplayTabStrip> {
     final canTearOff = canDetach && widget.allowTearOff;
     final showDetachButton = canDetach && isHovered;
 
-    Widget tabBody = Container(
-      height: widget.height,
-      padding: EdgeInsets.only(
-        left: 9,
-        right: canDetach ? 5 : 9,
-      ),
-      decoration: BoxDecoration(
-        color: isDragging ? bgColor.withOpacity(0.65) : bgColor,
-        borderRadius: borderRadius,
-        border: Border.all(color: borderColor, width: 1),
-        boxShadow: isSelected
-            ? [
-                BoxShadow(
-                  color: Colors.black.withOpacity(isLight ? 0.06 : 0.24),
-                  blurRadius: 3,
-                  offset: const Offset(0, 1),
-                ),
-              ]
-            : null,
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          if (isAll)
-            Icon(
-              Icons.grid_view_rounded,
-              size: 13,
-              color: isSelected ? selectedBadgeColor : textColor,
-            )
-          else
-            Container(
-              height: 16,
-              constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
-              padding: const EdgeInsets.symmetric(horizontal: 3),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: badgeBg,
-                borderRadius: BorderRadius.circular(5),
-              ),
-              child: Text(
-                '${index + 1}',
-                style: TextStyle(
-                  fontSize: 10.5,
-                  height: 1.0,
-                  fontWeight: FontWeight.w700,
-                  color: badgeTextColor,
-                ),
-              ),
+    final tabContent = Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        if (isAll)
+          Icon(
+            Icons.grid_view_rounded,
+            size: 13,
+            color: isSelected ? const Color(0xFF1D4ED8) : textColor,
+          )
+        else
+          Container(
+            height: 16,
+            constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 3),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: badgeBg,
+              borderRadius: BorderRadius.circular(5),
             ),
-          const SizedBox(width: 6),
-          Text(
-            labelText,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 11.5,
-              height: 1.1,
-              fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-              color: textColor,
+            child: Text(
+              '${index + 1}',
+              style: TextStyle(
+                fontSize: 10.5,
+                height: 1.0,
+                fontWeight: FontWeight.w700,
+                color: badgeTextColor,
+              ),
             ),
           ),
-          if (canDetach) ...[
-            const SizedBox(width: 3),
-            SizedBox(
-              width: 16,
-              height: 18,
-              child: IgnorePointer(
-                ignoring: !showDetachButton,
-                child: AnimatedOpacity(
-                  opacity: showDetachButton ? 0.7 : 0.0,
-                  duration: const Duration(milliseconds: 120),
-                  child: Tooltip(
-                    message:
-                        showDetachButton ? tr('Open in new window') : '',
-                    waitDuration: const Duration(milliseconds: 500),
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => widget.onDetachDisplay?.call(index),
-                      child: Center(
-                        child: Icon(
-                          Icons.open_in_new_rounded,
-                          size: 12,
-                          color: textColor,
-                        ),
+        const SizedBox(width: 6),
+        Text(
+          labelText,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: widget.chromeTabs ? 12.0 : 11.5,
+            height: 1.1,
+            fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+            color: textColor,
+          ),
+        ),
+        if (canDetach) ...[
+          const SizedBox(width: 3),
+          SizedBox(
+            width: 16,
+            height: 18,
+            child: IgnorePointer(
+              ignoring: !showDetachButton,
+              child: AnimatedOpacity(
+                opacity: showDetachButton ? 0.7 : 0.0,
+                duration: const Duration(milliseconds: 120),
+                child: Tooltip(
+                  message: showDetachButton ? tr('Open in new window') : '',
+                  waitDuration: const Duration(milliseconds: 500),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => widget.onDetachDisplay?.call(index),
+                    child: Center(
+                      child: Icon(
+                        Icons.open_in_new_rounded,
+                        size: 12,
+                        color: textColor,
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-          ],
+          ),
         ],
-      ),
+      ],
     );
+
+    Widget tabBody;
+    if (widget.chromeTabs && isSelected) {
+      tabBody = CustomPaint(
+        painter: _ChromeShoulderTabPainter(
+          fillColor: isDragging ? bgColor.withOpacity(0.72) : bgColor,
+          strokeColor: isLight
+              ? const Color(0xFFD0D7E2)
+              : Colors.white.withOpacity(0.10),
+        ),
+        child: Container(
+          height: widget.height,
+          padding: EdgeInsets.only(
+            left: 18,
+            right: canDetach ? 14 : 18,
+          ),
+          alignment: Alignment.center,
+          child: tabContent,
+        ),
+      );
+    } else if (widget.chromeTabs) {
+      tabBody = Container(
+        height: widget.height - 5,
+        margin: const EdgeInsets.only(top: 2, bottom: 3),
+        padding: EdgeInsets.only(
+          left: 10,
+          right: canDetach ? 6 : 10,
+        ),
+        decoration: BoxDecoration(
+          color: isDragging ? bgColor.withOpacity(0.65) : bgColor,
+          borderRadius: BorderRadius.circular(7),
+        ),
+        child: tabContent,
+      );
+    } else {
+      tabBody = Container(
+        height: widget.height,
+        padding: EdgeInsets.only(
+          left: 9,
+          right: canDetach ? 5 : 9,
+        ),
+        decoration: BoxDecoration(
+          color: isDragging ? bgColor.withOpacity(0.65) : bgColor,
+          borderRadius: borderRadius,
+          border: Border.all(color: borderColor, width: 1),
+          boxShadow: isSelected
+              ? [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(isLight ? 0.06 : 0.24),
+                    blurRadius: 3,
+                    offset: const Offset(0, 1),
+                  ),
+                ]
+              : null,
+        ),
+        child: tabContent,
+      );
+    }
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -590,5 +663,75 @@ class _TearOffPreviewOverlay extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+class _ChromeShoulderTabPainter extends CustomPainter {
+  final Color fillColor;
+  final Color strokeColor;
+  final double shoulderRadius;
+  final double topRadius;
+
+  const _ChromeShoulderTabPainter({
+    required this.fillColor,
+    required this.strokeColor,
+    this.shoulderRadius = 8.0,
+    this.topRadius = 9.0,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final s = shoulderRadius.clamp(0.0, w * 0.2);
+    final r = topRadius.clamp(0.0, h * 0.5);
+    if (w <= s * 2 + r * 2 || h <= r + s) {
+      canvas.drawRect(Offset.zero & size, Paint()..color = fillColor);
+      return;
+    }
+
+    final fillPath = Path()
+      ..moveTo(0, h)
+      ..quadraticBezierTo(s, h, s, h - s)
+      ..lineTo(s, r)
+      ..quadraticBezierTo(s, 0, s + r, 0)
+      ..lineTo(w - s - r, 0)
+      ..quadraticBezierTo(w - s, 0, w - s, r)
+      ..lineTo(w - s, h - s)
+      ..quadraticBezierTo(w - s, h, w, h)
+      ..close();
+
+    canvas.drawPath(
+      fillPath,
+      Paint()
+        ..color = fillColor
+        ..style = PaintingStyle.fill,
+    );
+
+    final topEdgePath = Path()
+      ..moveTo(0, h)
+      ..quadraticBezierTo(s, h, s, h - s)
+      ..lineTo(s, r)
+      ..quadraticBezierTo(s, 0, s + r, 0)
+      ..lineTo(w - s - r, 0)
+      ..quadraticBezierTo(w - s, 0, w - s, r)
+      ..lineTo(w - s, h - s)
+      ..quadraticBezierTo(w - s, h, w, h);
+
+    canvas.drawPath(
+      topEdgePath,
+      Paint()
+        ..color = strokeColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _ChromeShoulderTabPainter oldDelegate) {
+    return fillColor != oldDelegate.fillColor ||
+        strokeColor != oldDelegate.strokeColor ||
+        shoulderRadius != oldDelegate.shoulderRadius ||
+        topRadius != oldDelegate.topRadius;
   }
 }

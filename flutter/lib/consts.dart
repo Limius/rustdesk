@@ -11,6 +11,7 @@ const int kAllVirtualDisplay = -1;
 
 const double kDesktopRemoteTabBarHeight = 28.0;
 const double kDesktopModernRemoteTabBarHeight = 38.0;
+final bool kSoftwareUpdateCheckEnabled = false;
 const int kInvalidWindowId = -1;
 const int kMainWindowId = 0;
 

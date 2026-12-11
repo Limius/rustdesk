@@ -19,7 +19,6 @@ import 'package:flutter_hbb/desktop/widgets/material_mod_popup_menu.dart'
     as mod_menu;
 import 'package:flutter_hbb/desktop/widgets/popup_menu.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 import 'package:bot_toast/bot_toast.dart';
 import 'package:provider/provider.dart';
@@ -141,6 +140,7 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
         controller: tabController,
         barHeight: kDesktopModernRemoteTabBarHeight,
         modernStyle: true,
+        maxLabelWidth: 160,
         onWindowCloseButton: handleWindowCloseButton,
         middle: _ActiveSessionDisplayStrip(tabController: tabController),
         tail: Row(
@@ -148,8 +148,8 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             _ActiveSessionTailActions(tabController: tabController),
+            _WindowAspectLockAndResolutionSync(tabController: tabController),
             _RelativeMouseModeHint(tabController: tabController),
-            const AddButton(modernStyle: true),
           ],
         ),
         selectedBorderColor: MyTheme.accent,
@@ -185,17 +185,29 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
               msgFingerprint += fingerprint;
             }
 
+            final statusColor =
+                secure ? const Color(0xFF22C55E) : const Color(0xFFF59E0B);
             final tab = Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                icon,
                 Tooltip(
                   message: '$msgConn\n$msgFingerprint',
-                  child: SvgPicture.asset(
-                    'assets/${connectionType.secure.value}${connectionType.direct.value}.svg',
-                    width: themeConf.iconSize,
-                    height: themeConf.iconSize,
-                  ).paddingOnly(right: 5),
+                  child: Container(
+                    width: 7,
+                    height: 7,
+                    margin: const EdgeInsets.only(right: 7),
+                    decoration: BoxDecoration(
+                      color: statusColor,
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: statusColor.withOpacity(0.28),
+                          blurRadius: 3,
+                          spreadRadius: 1,
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
                 label,
                 unreadMessageCountBuilder(UnreadChatCountState.find(key))
@@ -717,14 +729,14 @@ class _ActiveSessionDisplayStrip extends StatelessWidget {
           final isLight = Theme.of(context).brightness == Brightness.light;
           return Row(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Container(
                 width: 1,
                 height: 14,
-                margin: const EdgeInsets.symmetric(horizontal: 6),
+                margin: const EdgeInsets.only(left: 4, right: 4, bottom: 9),
                 color: isLight
-                    ? const Color(0xFFCBD5E1)
+                    ? const Color(0xFFC4CCD8)
                     : Colors.white.withOpacity(0.18),
               ),
               RemoteDisplayTabStrip(
@@ -732,8 +744,9 @@ class _ActiveSessionDisplayStrip extends StatelessWidget {
                 currentDisplay: current,
                 supportAllDisplays: !isWeb && pi.isSupportMultiDisplay,
                 allowDisplaySwitch: allowSwitch,
-                roundedBottom: true,
-                height: 28.0,
+                roundedBottom: false,
+                chromeTabs: true,
+                height: 31.0,
                 translator: translate,
                 onSelectDisplay: (index) {
                   openMonitorInTheSameTab(index, ffi, pi,
@@ -811,4 +824,320 @@ class _ActiveSessionTailActions extends StatelessWidget {
       },
     );
   }
+}
+
+class _FullscreenResBackup {
+  final FFI ffi;
+  final SessionID sessionId;
+  final int displayIndex;
+  final int width;
+  final int height;
+
+  const _FullscreenResBackup({
+    required this.ffi,
+    required this.sessionId,
+    required this.displayIndex,
+    required this.width,
+    required this.height,
+  });
+}
+
+class _WindowAspectLockAndResolutionSync extends StatefulWidget {
+  final DesktopTabController tabController;
+
+  const _WindowAspectLockAndResolutionSync({
+    Key? key,
+    required this.tabController,
+  }) : super(key: key);
+
+  @override
+  State<_WindowAspectLockAndResolutionSync> createState() =>
+      _WindowAspectLockAndResolutionSyncState();
+}
+
+class _WindowAspectLockAndResolutionSyncState
+    extends State<_WindowAspectLockAndResolutionSync> {
+  final List<Worker> _globalWorkers = [];
+  final List<Worker> _sessionWorkers = [];
+  FFI? _boundFfi;
+  bool _syncScheduled = false;
+  Timer? _autoFitTimer;
+  String? _lastAspectKey;
+  String? _lastAutoFitKey;
+  String? _attemptedFsMatchKey;
+  _FullscreenResBackup? _fsBackup;
+
+  @override
+  void initState() {
+    super.initState();
+    _globalWorkers.addAll([
+      ever(widget.tabController.state, (_) => _onStateChanged()),
+      ever(stateGlobal.fullscreen, (_) => _scheduleSync()),
+      ever(stateGlobal.isMaximized, (_) => _scheduleSync()),
+    ]);
+    _bindActiveSession();
+    _scheduleSync();
+  }
+
+  @override
+  void didUpdateWidget(covariant _WindowAspectLockAndResolutionSync oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.tabController != widget.tabController) {
+      for (final w in _globalWorkers) {
+        w.dispose();
+      }
+      _globalWorkers
+        ..clear()
+        ..addAll([
+          ever(widget.tabController.state, (_) => _onStateChanged()),
+          ever(stateGlobal.fullscreen, (_) => _scheduleSync()),
+          ever(stateGlobal.isMaximized, (_) => _scheduleSync()),
+        ]);
+      _bindActiveSession();
+      _scheduleSync();
+    }
+  }
+
+  @override
+  void dispose() {
+    _autoFitTimer?.cancel();
+    for (final w in _globalWorkers) {
+      w.dispose();
+    }
+    _globalWorkers.clear();
+    _unbindSession();
+    _restoreBackupIfNeeded();
+    ScreenAdjustor.syncMacOSAspectLock(enabled: false);
+    super.dispose();
+  }
+
+  RemotePage? _currentRemotePage() {
+    final tabState = widget.tabController.state.value;
+    if (tabState.tabs.isEmpty ||
+        tabState.selected < 0 ||
+        tabState.selected >= tabState.tabs.length) {
+      return null;
+    }
+    final page = tabState.tabs[tabState.selected].page;
+    return page is RemotePage ? page : null;
+  }
+
+  void _onStateChanged() {
+    _bindActiveSession();
+    _scheduleSync();
+  }
+
+  void _bindActiveSession() {
+    final page = _currentRemotePage();
+    final nextFfi = page?.ffi;
+    if (identical(_boundFfi, nextFfi)) {
+      return;
+    }
+    _unbindSession();
+    _boundFfi = nextFfi;
+    if (nextFfi != null) {
+      nextFfi.canvasModel.addListener(_scheduleSync);
+      nextFfi.ffiModel.addListener(_scheduleSync);
+      _sessionWorkers.addAll([
+        ever(nextFfi.ffiModel.pi.isSet, (_) => _scheduleSync()),
+        ever(nextFfi.inputModel.relativeMouseMode, (_) => _scheduleSync()),
+      ]);
+    }
+  }
+
+  void _unbindSession() {
+    for (final w in _sessionWorkers) {
+      w.dispose();
+    }
+    _sessionWorkers.clear();
+    _boundFfi?.canvasModel.removeListener(_scheduleSync);
+    _boundFfi?.ffiModel.removeListener(_scheduleSync);
+    _boundFfi = null;
+  }
+
+  void _scheduleSync() {
+    if (!mounted || _syncScheduled) return;
+    _syncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncScheduled = false;
+      if (mounted) {
+        _syncNow();
+      }
+    });
+  }
+
+  Future<void> _restoreBackupIfNeeded() async {
+    final backup = _fsBackup;
+    if (backup == null) return;
+    _fsBackup = null;
+    if (backup.ffi.closed) return;
+    try {
+      await bind.sessionChangeResolution(
+        sessionId: backup.sessionId,
+        display: backup.displayIndex,
+        width: backup.width,
+        height: backup.height,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _syncNow() async {
+    if (!mounted) return;
+    final page = _currentRemotePage();
+    final ffi = page?.ffi;
+
+    await _syncFullscreenResolution(ffi);
+    if (!mounted) return;
+
+    final canLock = isMacOS &&
+        page != null &&
+        ffi != null &&
+        !ffi.closed &&
+        ffi.ffiModel.pi.isSet.isTrue &&
+        stateGlobal.fullscreen.isFalse &&
+        stateGlobal.isMaximized.isFalse &&
+        !ffi.inputModel.relativeMouseMode.value &&
+        ffi.canvasModel.viewStyle.style == kRemoteViewStyleAdaptive &&
+        ffi.canvasModel.getDisplayWidth() > 0 &&
+        ffi.canvasModel.getDisplayHeight() > 0;
+
+    if (!canLock) {
+      if (_lastAspectKey != null) {
+        _lastAspectKey = null;
+        await ScreenAdjustor.syncMacOSAspectLock(enabled: false);
+      }
+      if (ffi == null ||
+          ffi.canvasModel.viewStyle.style != kRemoteViewStyleAdaptive) {
+        _lastAutoFitKey = null;
+      }
+      return;
+    }
+
+    final dw = ffi.canvasModel.getDisplayWidth();
+    final dh = ffi.canvasModel.getDisplayHeight();
+    final chromeW = CanvasModel.leftToEdge + CanvasModel.rightToEdge;
+    final chromeH = CanvasModel.topToEdge + CanvasModel.bottomToEdge;
+    final aspectKey = '${ffi.sessionId.hashCode}:$dw:$dh:$chromeW:$chromeH';
+    if (_lastAspectKey != aspectKey) {
+      _lastAspectKey = aspectKey;
+      await ScreenAdjustor.syncMacOSAspectLock(
+        enabled: true,
+        aspectWidth: dw.toDouble(),
+        aspectHeight: dh.toDouble(),
+        chromeWidth: chromeW,
+        chromeHeight: chromeH,
+      );
+    }
+
+    final autoFitKey = '${ffi.sessionId.hashCode}:$dw:$dh:adaptive';
+    if (_lastAutoFitKey != autoFitKey) {
+      _lastAutoFitKey = autoFitKey;
+      _autoFitTimer?.cancel();
+      _autoFitTimer = Timer(const Duration(milliseconds: 180), () {
+        if (!mounted ||
+            stateGlobal.fullscreen.isTrue ||
+            stateGlobal.isMaximized.isTrue) {
+          return;
+        }
+        final activePage = _currentRemotePage();
+        final activeFfi = activePage?.ffi;
+        if (activePage == null ||
+            activeFfi == null ||
+            activeFfi.closed ||
+            activeFfi.canvasModel.viewStyle.style != kRemoteViewStyleAdaptive) {
+          return;
+        }
+        ScreenAdjustor(
+          id: activePage.id,
+          ffi: activeFfi,
+          cbExitFullscreen: () => stateGlobal.setFullscreen(false),
+        ).adjustWindowToFitContent(context, false);
+      });
+    }
+  }
+
+  Future<void> _syncFullscreenResolution(FFI? ffi) async {
+    if (stateGlobal.fullscreen.isFalse) {
+      _attemptedFsMatchKey = null;
+      await _restoreBackupIfNeeded();
+      return;
+    }
+
+    if (ffi == null || ffi.closed || ffi.ffiModel.pi.isSet.isFalse) {
+      return;
+    }
+
+    final pi = ffi.ffiModel.pi;
+    final displayIndex = pi.currentDisplay;
+    if (_fsBackup != null &&
+        (_fsBackup!.sessionId != ffi.sessionId ||
+            _fsBackup!.displayIndex != displayIndex)) {
+      await _restoreBackupIfNeeded();
+    }
+
+    if (ffi.canvasModel.viewStyle.style != kRemoteViewStyleAdaptive) {
+      await bind.sessionSetViewStyle(
+        sessionId: ffi.sessionId,
+        value: kRemoteViewStyleAdaptive,
+      );
+      await ffi.canvasModel.updateViewStyle();
+    }
+
+    if (displayIndex == kAllDisplayValue ||
+        ffi.ffiModel.viewOnly ||
+        ffi.ffiModel.permissions['keyboard'] == false) {
+      return;
+    }
+
+    final matchKey = '${ffi.sessionId.hashCode}:$displayIndex';
+    if (_attemptedFsMatchKey == matchKey) {
+      return;
+    }
+    final display = pi.tryGetDisplayIfNotAllDisplay();
+    if (display == null || display.width <= 0 || display.height <= 0) {
+      return;
+    }
+    _attemptedFsMatchKey = matchKey;
+
+    Size? localSize = await ScreenAdjustor.getLocalScreenPhysicalSize();
+    if (!mounted) return;
+    localSize ??= MediaQuery.maybeOf(context)?.size;
+    if (localSize == null || localSize.width <= 0 || localSize.height <= 0) {
+      return;
+    }
+
+    final best = ScreenAdjustor.pickBestMatchingResolution(
+      targetAspectWidth: localSize.width,
+      targetAspectHeight: localSize.height,
+      currentWidth: display.width,
+      currentHeight: display.height,
+      supportedResolutions: pi.resolutions,
+      isVirtualDisplay: ffi.ffiModel.isVirtualDisplayResolution,
+    );
+    if (best == null ||
+        (best.width == display.width && best.height == display.height)) {
+      return;
+    }
+
+    _fsBackup = _FullscreenResBackup(
+      ffi: ffi,
+      sessionId: ffi.sessionId,
+      displayIndex: displayIndex,
+      width: display.width,
+      height: display.height,
+    );
+    try {
+      await bind.sessionChangeResolution(
+        sessionId: ffi.sessionId,
+        display: displayIndex,
+        width: best.width,
+        height: best.height,
+      );
+    } catch (_) {
+      _fsBackup = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }
